@@ -47,6 +47,51 @@ export function openDb(path: string): DatabaseSync {
     );
     CREATE INDEX IF NOT EXISTS claude_calls_subject ON claude_calls (subject_id);
     CREATE INDEX IF NOT EXISTS claude_calls_purpose ON claude_calls (purpose, at);
+
+    -- Every LinkedIn post we have seen, so none is processed twice.
+    CREATE TABLE IF NOT EXISTS posts (
+      id TEXT PRIMARY KEY,
+      url TEXT NOT NULL,
+      text TEXT NOT NULL,
+      author_name TEXT NOT NULL,
+      author_headline TEXT,
+      author_location TEXT,
+      posted_at TEXT,
+      first_seen TEXT NOT NULL
+    );
+
+    -- A post that qualified and was sent to the user for review.
+    -- status: pending | editing | approved | skipped
+    CREATE TABLE IF NOT EXISTS leads (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      post_id TEXT NOT NULL UNIQUE REFERENCES posts(id),
+      score_json TEXT NOT NULL,
+      status TEXT NOT NULL,
+      tg_message_id INTEGER,
+      created_at TEXT NOT NULL,
+      decided_at TEXT
+    );
+
+    -- Every version of a lead's draft. Version 1 is Claude's first draft; later ones follow user edits.
+    CREATE TABLE IF NOT EXISTS drafts (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      lead_id INTEGER NOT NULL REFERENCES leads(id),
+      version INTEGER NOT NULL,
+      comment TEXT NOT NULL,
+      dm TEXT NOT NULL,
+      instruction TEXT,
+      created_at TEXT NOT NULL,
+      UNIQUE (lead_id, version)
+    );
+
+    -- What the user did with each lead, in order. Part of the dataset: never deleted.
+    CREATE TABLE IF NOT EXISTS lead_events (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      lead_id INTEGER NOT NULL REFERENCES leads(id),
+      at TEXT NOT NULL,
+      action TEXT NOT NULL,
+      detail TEXT
+    );
   `);
   return db;
 }

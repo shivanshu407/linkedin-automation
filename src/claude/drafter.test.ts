@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { LinkedInPost } from "../leads/post.js";
 import { memoryDeps } from "../test-helpers.js";
-import { draftReply } from "./drafter.js";
+import { draftReply, reviseDraft } from "./drafter.js";
 import type { PostScore } from "./scorer.js";
 
 const post: LinkedInPost = {
@@ -37,5 +37,18 @@ describe("draftReply", () => {
     expect(params.messages[0].content).toContain("client_country=GB");
     expect(params.messages[0].content).toContain(`<post_text>\n${post.text}\n</post_text>`);
     expect(params.output_config.effort).toBe("high");
+  });
+});
+
+describe("reviseDraft", () => {
+  it("sends the current draft and the founder's instructions, logged as a revise call", async () => {
+    const { deps, parse } = memoryDeps({ parsed_output: { comment: "c2", dm: "d2" } });
+    const out = await reviseDraft(deps, post, score, { comment: "old comment", dm: "old dm" }, "drop the time-zone line");
+    expect(out).toEqual({ comment: "c2", dm: "d2" });
+    const params = parse.mock.calls[0]![0];
+    const content: string = params.messages[0].content;
+    expect(content).toContain("<comment>old comment</comment>");
+    expect(content).toContain("<founder_instructions>drop the time-zone line</founder_instructions>");
+    expect(content).toContain(`<post_text>\n${post.text}\n</post_text>`);
   });
 });

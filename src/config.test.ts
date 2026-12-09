@@ -1,5 +1,19 @@
 import { describe, expect, it } from "vitest";
-import { loadConfig } from "./config.js";
+import { loadConfig, loadTelegramConfig } from "./config.js";
+
+describe("loadTelegramConfig", () => {
+  it("reads the bot token and the owner's numeric chat id", () => {
+    expect(loadTelegramConfig({ TELEGRAM_BOT_TOKEN: "t", TELEGRAM_CHAT_ID: "848569172" })).toEqual({
+      botToken: "t",
+      ownerChatId: 848569172,
+    });
+  });
+
+  it("refuses to start without a token or with a non-numeric chat id", () => {
+    expect(() => loadTelegramConfig({ TELEGRAM_CHAT_ID: "1" })).toThrow(/TELEGRAM_BOT_TOKEN/);
+    expect(() => loadTelegramConfig({ TELEGRAM_BOT_TOKEN: "t", TELEGRAM_CHAT_ID: "me" })).toThrow(/TELEGRAM_CHAT_ID/);
+  });
+});
 
 describe("loadConfig", () => {
   it("defaults the Claude cap to $160 and the database to data/app.db", () => {

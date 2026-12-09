@@ -1,7 +1,7 @@
 # LinkedIn Automation (Acceleret Outreach)
 > Finds LinkedIn posts where clients outside India need software built, scores them with Claude, and drafts replies that a human approves and sends.
 
-**Status:** the Claude core is built (scoring, drafting, $160/month spend cap). Not built yet: Apify post source, Telegram approval, scheduler, deployment.
+**Status:** built: Claude scoring, drafting and revising; the $160/month spend cap; the dataset log; the Telegram review bot (`npm run bot`). Not built yet: Apify post source plus scheduler, reply-based rating engine, deployment to GCP.
 
 ## Tech Stack
 | Layer        | Technology |
@@ -10,14 +10,16 @@
 | AI           | Claude API: `claude-opus-5-5` via `@anthropic-ai/sdk`, Zod structured outputs |
 | Database     | SQLite through the built-in `node:sqlite` |
 | Post source  | Apify LinkedIn post-search scraper (planned) |
-| Approval     | Telegram bot (planned) |
-| Hosting      | Existing VPS (planned) |
+| Approval     | Telegram bot @Linkedinkabot (Bot API over fetch, polls for updates) |
+| Hosting      | GCP Compute Engine, temporary (planned), then move |
 | Test Runner  | Vitest 5 |
 
 ## Directory Structure
 ```
 src/claude/      Claude calls: structured-call (cap + parse), scorer, drafter, pricing, spend-cap
-src/leads/       LinkedIn post type and prompt rendering
+src/leads/       LinkedIn post type, prompt rendering, LeadStore (posts, leads, drafts, events)
+src/telegram/    Telegram bot: API client, lead cards, button and edit handling, polling runner
+src/app.ts       wires the database, spend cap, call log and Claude client
 src/dataset/     export of every Claude call to JSONL (future model switch)
 src/db.ts        SQLite setup and the spend store
 src/test-helpers.ts  fakes shared by tests
@@ -39,6 +41,7 @@ knowledge-base/  project docs: start here
 | Default branch | `main` |
 | Prod URL     | none yet |
 | Test Command | `npm test` |
+| Run the bot  | `npm run bot` (only one copy at a time) |
 
 ## Reading Order
 | File              | When to Read |
@@ -50,6 +53,7 @@ knowledge-base/  project docs: start here
 | testing.md        | Before writing or changing tests |
 | claude-api.md     | Before touching prompts, models or the spend cap |
 | dataset.md        | Before touching logging, the database or prompts |
+| telegram.md       | Before touching the bot, cards or lead review |
 | research.md       | Before choosing tools or how messages get sent |
 | portfolio.md      | Optional: past work, if a reply needs proof |
 | changelog.md      | When tracing history |

@@ -1,0 +1,55 @@
+# Telegram bot: lead review
+
+## What it does
+Each qualifying lead arrives in the owner's Telegram (bot @Linkedinkabot) as a card showing:
+- country flag, fit score and category;
+- the author;
+- the post (first 600 characters);
+- Claude's reason;
+- the drafted comment and DM;
+- a link to the post.
+
+Three buttons:
+- **✅ Approve**: the card is closed, then the bot sends the comment and the DM as two separate plain messages, so each can be copied with one press, plus an "Open post" button. The user posts both on LinkedIn themselves (see `decisions.md`).
+- **🚫 Don't respond**: the lead is closed.
+- **✏️ Edit**: the bot asks what to change. The user's next text message goes to Claude (`reviseDraft`, purpose `revise`). The new version is saved, the old card is marked "Revised", and a fresh card with buttons arrives. This can repeat as many times as needed.
+
+Commands: `/start` or `/help` (what the buttons do), `/cancel` (stop an edit).
+
+## How it is structured
+- `src/telegram/api.ts`: a minimal Bot API client over `fetch` (sendMessage, editMessageText, answerCallbackQuery, getUpdates). `TelegramPort` is the interface; tests use a fake.
+- `src/telegram/card.ts`: card text (HTML), buttons, callback data (`a:<id>`, `s:<id>`, `e:<id>`), flags, HTML escaping.
+- `src/telegram/bot.ts`: `LeadBot`, which handles each update.
+- `src/telegram/run.ts`: polls Telegram for updates (`npm run bot`), so it needs no domain, HTTPS or open port.
+- `src/leads/store.ts`: `LeadStore` over the tables below.
+- `src/app.ts`: `createApp()` wires up the database, spend cap, call log and Claude client.
+
+Tables (in `src/db.ts`):
+
+| Table | What it holds |
+|---|---|
+| `posts` | Every post seen, so none is processed twice |
+| `leads` | One row per lead. Status is `pending`, `editing`, `approved` or `skipped`, plus the card's Telegram message id |
+| `drafts` | Every version of a lead's draft, with the user's edit instruction |
+| `lead_events` | Every action in order: created, shown, approved, skipped, edit_requested, revised, revise_failed, edit_cancelled |
+
+## Conventions and rules
+- Only `TELEGRAM_CHAT_ID` (the owner) is served. Taps and messages from any other chat are ignored and change nothing.
+- Only one lead waits for edit instructions at a time. Tapping Edit on another lead moves the focus to that one.
+- A decided lead (approved or skipped) can't be changed by a second tap.
+- If the Claude cap blocks a rewrite, or the rewrite fails, the bot says so, and the lead returns to `pending` with its current draft still usable.
+- Post text is HTML-escaped on cards: it's untrusted.
+- `drafts` and `lead_events` are part of the dataset (see `dataset.md`). Never delete from them.
+
+## Known gotchas
+- Updates are handled one at a time, in order. A Claude rewrite (a few seconds) delays the next tap until it's done.
+- If the bot is offline, Telegram holds updates for 24 hours and they are processed on restart.
+- Two copies of the bot polling the same token conflict. Run only one: locally **or** on the server.
+
+## How it is tested
+- `src/telegram/bot.test.ts`: the card and buttons; approve sends copyable text; skip; a second tap is ignored; strangers are ignored; the full edit loop with a logged `revise` call; the cap blocking a rewrite; `/cancel`; a message with no lead in edit; edit focus moving.
+- `src/telegram/card.test.ts`: card content, HTML escaping, truncation, version label, flags, callback round-trip.
+- `src/leads/store.test.ts`: duplicate posts, lead creation, draft versions, the lead in edit.
+- Manual live check, 2026-12-09: one real post (Comp2U) was drafted by Claude and sent to the owner's Telegram, with the bot running locally.
+
+Related: `claude-api.md`, `dataset.md`, `decisions.md`.
