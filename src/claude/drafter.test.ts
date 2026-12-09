@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { LinkedInPost } from "../leads/post.js";
-import { fakeClient, memoryCap } from "../test-helpers.js";
+import { memoryDeps } from "../test-helpers.js";
 import { draftReply } from "./drafter.js";
 import type { PostScore } from "./scorer.js";
 
@@ -25,16 +25,14 @@ const score: PostScore = {
 
 describe("draftReply", () => {
   it("returns the comment and DM Claude wrote", async () => {
-    const { cap } = memoryCap();
     const draft = { comment: "Are refunds handled too?", dm: "Hi Alex, ..." };
-    const { client } = fakeClient({ parsed_output: draft });
-    await expect(draftReply(client, cap, post, score)).resolves.toEqual(draft);
+    const { deps } = memoryDeps({ parsed_output: draft });
+    await expect(draftReply(deps, post, score)).resolves.toEqual(draft);
   });
 
   it("passes the screening notes and the fenced post at high effort", async () => {
-    const { cap } = memoryCap();
-    const { client, parse } = fakeClient({ parsed_output: { comment: "c", dm: "d" } });
-    await draftReply(client, cap, post, score);
+    const { deps, parse } = memoryDeps({ parsed_output: { comment: "c", dm: "d" } });
+    await draftReply(deps, post, score);
     const params = parse.mock.calls[0]![0];
     expect(params.messages[0].content).toContain("client_country=GB");
     expect(params.messages[0].content).toContain(`<post_text>\n${post.text}\n</post_text>`);

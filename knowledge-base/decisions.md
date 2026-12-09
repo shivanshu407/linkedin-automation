@@ -51,3 +51,45 @@
 **Date**: 2026-12-09
 **Status**: Accepted
 **Decision**: Vitest is the standard choice for TypeScript. Claude and Apify calls are faked in unit tests, so tests use no network and cost nothing.
+
+## Decision: Learn from the replies people send back, not just from approvals
+**Date**: 2026-12-09
+**Status**: Accepted (design; not built yet)
+**Context**: The user wants a rating engine. A message is only worth something if the person writes back in a good way. Replies that are rude, irrelevant, or that call the message AI or a bot count against it, and being taken for AI or a bot counts very heavily.
+**Decision**:
+- Every sent message is tracked against what happened next. Outcome scores (starting values, to be tuned):
+  - meeting or call booked: +5
+  - positive or interested reply: +3
+  - polite "not now": 0 (the user's call: courteous, but not a win)
+  - no reply after 7 days: −2 (the user's call: silence is a failure, but not as bad as a negative reply)
+  - negative reply: −3
+  - reply calling it AI, a bot, spam or a template: −8, the heaviest penalty.
+- How outcomes are captured without touching the LinkedIn account:
+  - **Comment replies:** re-scrape the post's comments through Apify a few days later.
+  - **DMs:** the user pastes or forwards the reply to the Telegram bot, or taps a quick outcome button. Claude classifies the reply text.
+  - **No reply:** if nothing is logged within 7 days, it's marked automatically.
+- Before a draft reaches the user, Claude checks it for "sounds like AI" and rewrites it if needed, so we prevent the heaviest penalty instead of only scoring it afterwards.
+- Learning: the drafter gets the best- and worst-scoring past messages as examples. Periodically, Claude compares winners with losers and proposes changes to the style guide, which the user approves. The bot also deliberately varies style a little, so it keeps discovering what works instead of repeating one formula.
+**Alternatives Considered**:
+- Learning from approvals only: it measures what the user likes, not what prospects answer.
+- Reading the LinkedIn inbox automatically: that's automation on the account, which breaks LinkedIn's terms.
+- Fine-tuning a model: not needed at this volume. Examples and a style guide in the prompt are enough.
+**Consequences**: Reply rates are low and noisy, so patterns need roughly 50–100 sent messages to be trustworthy. No setup can guarantee a reply; this one raises the odds and measures them. The success metric is the positive-reply rate per message sent.
+
+## Decision: Host on GCP for now, move later
+**Date**: 2026-12-09
+**Status**: Accepted (temporary)
+**Context**: The user has GCP free credit for about the next 18 days (until roughly 2026-12-27) and will move hosting after that.
+**Decision**: Run the bot on a small GCP Compute Engine VM. Package it as a Docker container with the SQLite file on the VM's disk.
+- The Telegram bot polls Telegram for updates, so it needs no domain, HTTPS or open ports.
+- Moving later means copying one SQLite file and running the same container somewhere else.
+**Alternatives Considered**: The existing Hostinger or DigitalOcean VPS. The user chose GCP while the credit lasts.
+**Consequences**: Nothing in the code may depend on GCP-specific services, so the move stays a copy-and-restart. Before the credit runs out, either migrate or check whether GCP's always-free small VM tier covers this bot (not verified for 2026). Set a GCP budget alert so nothing is billed once the credit ends.
+
+## Decision: Keep every Claude call as a dataset
+**Date**: 2026-12-09
+**Status**: Accepted
+**Context**: The user wants to keep all scoring data so the project can later move to a cheaper model without guessing. The user left the method to me.
+**Decision**: Log every call in full (system prompt by version, input, structured output, model, effort, tokens, cost) in SQLite, keyed by post id so it can be joined later to the user's decisions and to reply outcomes. Export it to JSONL. Evaluating a cheaper model against this data is the primary use; fine-tuning stays optional.
+**Alternatives Considered**: Logging only outputs. Rejected: without the exact prompt and input, a cheaper model can't be compared fairly. Sending logs to a third-party observability tool. Rejected: another account and service for no gain at this scale.
+**Consequences**: The database grows by a few KB per call, which is fine for years at this volume. It now holds irreplaceable data, so backups matter (see `dataset.md`).

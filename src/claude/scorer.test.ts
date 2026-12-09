@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { LinkedInPost } from "../leads/post.js";
-import { fakeClient, memoryCap } from "../test-helpers.js";
+import { memoryDeps } from "../test-helpers.js";
 import { qualifies, scorePost, type PostScore } from "./scorer.js";
 
 const post: LinkedInPost = {
@@ -52,9 +52,8 @@ describe("qualifies", () => {
 
 describe("scorePost", () => {
   it("sends the post fenced as untrusted data at low effort", async () => {
-    const { cap } = memoryCap();
-    const { client, parse } = fakeClient({ parsed_output: strongLead });
-    await scorePost(client, cap, post);
+    const { deps, parse } = memoryDeps({ parsed_output: strongLead });
+    await scorePost(deps, post);
     const params = parse.mock.calls[0]![0];
     expect(params.messages[0].content).toContain(`<post_text>\n${post.text}\n</post_text>`);
     expect(params.messages[0].content).toContain("Austin, Texas, United States");
@@ -62,8 +61,7 @@ describe("scorePost", () => {
   });
 
   it("clamps an out-of-range fit score to 0-10", async () => {
-    const { cap } = memoryCap();
-    const { client } = fakeClient({ parsed_output: { ...strongLead, fit_score: 14 } });
-    await expect(scorePost(client, cap, post)).resolves.toMatchObject({ fit_score: 10 });
+    const { deps } = memoryDeps({ parsed_output: { ...strongLead, fit_score: 14 } });
+    await expect(scorePost(deps, post)).resolves.toMatchObject({ fit_score: 10 });
   });
 });

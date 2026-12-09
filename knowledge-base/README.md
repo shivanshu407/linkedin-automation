@@ -18,6 +18,7 @@
 ```
 src/claude/      Claude calls: structured-call (cap + parse), scorer, drafter, pricing, spend-cap
 src/leads/       LinkedIn post type and prompt rendering
+src/dataset/     export of every Claude call to JSONL (future model switch)
 src/db.ts        SQLite setup and the spend store
 src/test-helpers.ts  fakes shared by tests
 knowledge-base/  project docs: start here
@@ -29,6 +30,7 @@ knowledge-base/  project docs: start here
 - Nothing posts to LinkedIn automatically. A human sends every message (see `decisions.md`).
 - Pitch by business problem, not tech stack. Never invent or name clients in drafts.
 - Tests never hit the real Claude API.
+- Every Claude call is kept in `claude_calls` as a dataset. Never delete from it (see `dataset.md`).
 
 ## Quick Facts
 | Key          | Value |
@@ -47,6 +49,7 @@ knowledge-base/  project docs: start here
 | known-issues.md   | Before debugging anything |
 | testing.md        | Before writing or changing tests |
 | claude-api.md     | Before touching prompts, models or the spend cap |
+| dataset.md        | Before touching logging, the database or prompts |
 | research.md       | Before choosing tools or how messages get sent |
 | portfolio.md      | Optional: past work, if a reply needs proof |
 | changelog.md      | When tracing history |

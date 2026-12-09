@@ -1,7 +1,8 @@
 import type Anthropic from "@anthropic-ai/sdk";
 import { vi } from "vitest";
 import { SpendCap } from "./claude/spend-cap.js";
-import { openDb, SqliteSpendStore } from "./db.js";
+import type { ClaudeDeps } from "./claude/structured-call.js";
+import { openDb, SqliteCallLog, SqliteSpendStore } from "./db.js";
 
 export function memoryCap(capUsd = 160, now: () => Date = () => new Date("2026-12-09T10:00:00Z")) {
   const store = new SqliteSpendStore(openDb(":memory:"));
@@ -27,4 +28,13 @@ export function fakeClient(res: FakeResponse) {
   });
   const client = { beta: { messages: { parse } } } as unknown as Anthropic;
   return { client, parse };
+}
+
+/** Full Claude dependencies over one in-memory database, with a fake client. */
+export function memoryDeps(res: FakeResponse, capUsd = 160) {
+  const db = openDb(":memory:");
+  const cap = new SpendCap(new SqliteSpendStore(db), capUsd, () => new Date("2026-12-09T10:00:00Z"));
+  const { client, parse } = fakeClient(res);
+  const deps: ClaudeDeps = { client, cap, log: new SqliteCallLog(db) };
+  return { deps, db, cap, parse };
 }

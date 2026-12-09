@@ -1,16 +1,20 @@
 ## Current Status
 **Last Updated**: 2026-12-09
 **Last Agent Session**: Decided the design (see `decisions.md`). Built the TypeScript scaffold and the Claude core: scorer, drafter and a $160/month spend cap.
-**Test Suite Status**: pass. `npm test`: 29/29 across 6 files; `npm run typecheck`: clean.
+**Test Suite Status**: pass. `npm test`: 36/36 across 7 files; `npm run typecheck`: clean.
 
 ## In Progress
 - [ ] Apify post source: pick a scraper, write `src/leads/apify.ts`, and add duplicate tracking (a `posts` table)
-- [ ] Telegram approval bot: send each draft with the post link, plus Approve/Skip buttons
+- [ ] Telegram bot: lead cards with ✅ Approve, 🚫 Don't respond and ✏️ Edit. On Edit, the user types the changes, Claude rewrites the draft and a new card arrives.
+- [ ] Reply-based rating engine (see `decisions.md`): log outcomes, check drafts for AI-sounding text, and feed the best and worst past messages back into the drafter
+- [ ] Live test findings (2026-12-09): monkey.d.scraping was chosen over harvestapi (more relevant, 4× cheaper). Neither returns the author's location, so many posts land as "country unknown" and get dropped. Fix the search phrases and the country handling.
 - [ ] Scheduler (every few hours) and a pipeline entry point
-- [ ] Deploy to the VPS
+- [ ] Nightly database backup sent to the user's Telegram (the dataset lives in the SQLite file)
+- [ ] Join the user's decisions and reply outcomes to `claude_calls` on `subject_id` once those tables exist
+- [ ] Deploy to GCP (Docker on a small VM) before ~2026-12-27, then move hosts (see decisions.md)
 
 ## Blocked On
-- Accounts only the user can create: an **Apify** account (for its API token) and a **Telegram bot** (from @BotFather, for the token and the user's chat id). The Claude key goes into `.env`.
+- Nothing. All keys are in `.env` (Claude, Apify, Telegram bot @Linkedinkabot, chat id) as of 2026-12-09.
 
 ## Decisions Needed
 - Search keywords and target countries: defaults are drafted in `research.md`; confirm or adjust.

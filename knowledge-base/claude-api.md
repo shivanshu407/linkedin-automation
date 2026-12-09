@@ -1,11 +1,12 @@
 # Claude: scoring, drafting and the $160 monthly cap
 
 ## What it does
-Every Claude call goes through `structuredCall` (`src/claude/structured-call.ts`). That function:
+Every Claude call goes through `structuredCall(deps, opts)` (`src/claude/structured-call.ts`), where `deps` is `{ client, cap, log }`. That function:
 1. checks the monthly spend cap;
 2. calls `claude-opus-5-5` through `client.beta.messages.parse`, using a Zod schema so the reply comes back as checked JSON;
 3. records the real cost;
-4. returns the parsed result.
+4. logs the full call for the dataset (see `dataset.md`);
+5. returns the parsed result.
 
 Two features are built on it:
 - **Scorer** (`src/claude/scorer.ts`), effort `low`. Decides whether a post is a real paid requirement from a client outside India, and gives it a fit score from 0 to 10. `qualifies()` decides whether the post goes on to drafting.

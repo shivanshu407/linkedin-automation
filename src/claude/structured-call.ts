@@ -1,10 +1,18 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod";
 import type { z } from "zod";
+import { promptVersion, type CallLog } from "./call-log.js";
 import { worstCaseCost } from "./pricing.js";
 import type { SpendCap } from "./spend-cap.js";
 
 export const MODEL = "claude-opus-5-5";
+
+/** What every Claude call needs: the client, the monthly cap, and the log that keeps the data. */
+export interface ClaudeDeps {
+  client: Anthropic;
+  cap: SpendCap;
+  log: CallLog;
+}
 
 export class ClaudeRefusedError extends Error {
   constructor(readonly category: string | null | undefined) {
@@ -22,6 +30,8 @@ export class ClaudeOutputError extends Error {
 
 export interface StructuredCallOptions<S extends z.ZodType> {
   purpose: string;
+  /** What the call is about, e.g. the LinkedIn post id, so dataset rows can be joined to decisions and outcomes. */
+  subjectId?: string;
   system: string;
   user: string;
   schema: S;
@@ -31,19 +41,19 @@ export interface StructuredCallOptions<S extends z.ZodType> {
 
 /**
  * One Claude call that returns JSON matching `schema`.
- * The monthly cap is checked against the call's worst-case cost before sending, and the real
- * cost is recorded afterwards, including for refusals and malformed output, which still bill.
+ * The monthly cap is checked against the call's worst-case cost before sending. Afterwards the real
+ * cost is recorded, and the full input and output are logged. Both happen for refusals and malformed
+ * output too, which still bill and are useful data.
  */
 export async function structuredCall<S extends z.ZodType>(
-  client: Anthropic,
-  cap: SpendCap,
+  deps: ClaudeDeps,
   opts: StructuredCallOptions<S>,
 ): Promise<z.infer<S>> {
   // ~3 characters per token over-estimates English input, which keeps the cap check conservative.
   const inputEstimate = Math.ceil((opts.system.length + opts.user.length) / 3);
-  cap.assertCanSpend(worstCaseCost(MODEL, inputEstimate, opts.maxTokens));
+  deps.cap.assertCanSpend(worstCaseCost(MODEL, inputEstimate, opts.maxTokens));
 
-  const response = await client.beta.messages.parse({
+  const response = await deps.client.beta.messages.parse({
     model: MODEL,
     max_tokens: opts.maxTokens,
     betas: ["server-side-fallback-2026-07-01"],
@@ -53,7 +63,26 @@ export async function structuredCall<S extends z.ZodType>(
     output_config: { effort: opts.effort, format: betaZodOutputFormat(opts.schema) },
   });
 
-  cap.record(response.model, opts.purpose, response.usage);
+  const costUsd = deps.cap.record(response.model, opts.purpose, response.usage);
+  const u = response.usage;
+  deps.log.record({
+    at: new Date().toISOString(),
+    purpose: opts.purpose,
+    subjectId: opts.subjectId ?? null,
+    modelRequested: MODEL,
+    modelServed: response.model,
+    effort: opts.effort,
+    promptVersion: promptVersion(opts.system),
+    systemPrompt: opts.system,
+    userInput: opts.user,
+    output: response.parsed_output ?? null,
+    stopReason: response.stop_reason ?? null,
+    inputTokens: u.input_tokens,
+    outputTokens: u.output_tokens,
+    cacheReadTokens: u.cache_read_input_tokens ?? 0,
+    cacheWriteTokens: u.cache_creation_input_tokens ?? 0,
+    costUsd,
+  });
 
   if (response.stop_reason === "refusal") {
     throw new ClaudeRefusedError(response.stop_details?.category);

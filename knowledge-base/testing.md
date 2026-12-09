@@ -21,6 +21,7 @@ Tests sit next to the code they test as `*.test.ts`. Shared fakes live in `src/t
 ## Mocks, Fakes, and Fixtures
 - `fakeClient(response)` stands in for `Anthropic` and exposes `parse` as a `vi.fn`.
 - `memoryCap(cap, now)` gives a `SpendCap` backed by in-memory SQLite, with a fixed clock.
+- `memoryDeps(response, cap)` gives full `ClaudeDeps` (fake client, cap and call log) over one in-memory database, plus `db` for checking what was logged.
 
 ## Known Flaky Tests
 None — keep it that way.
