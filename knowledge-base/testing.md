@@ -1,0 +1,26 @@
+# Testing
+
+## Test Frameworks in Use
+Vitest 5 (unit). TypeScript checks run through `tsc` 7.
+
+## How to Run Tests
+| Command | What it runs |
+|---|---|
+| `npm test` | Full suite (`vitest run`) |
+| `npm run test:watch` | Re-runs tests as files change |
+| `npm run typecheck` | `tsc --noEmit` |
+| `npx vitest run src/claude/spend-cap.test.ts` | A single file |
+
+## Test File Conventions
+Tests sit next to the code they test as `*.test.ts`. Shared fakes live in `src/test-helpers.ts`.
+
+## What Must Be Tested
+- Any code that calls Claude must go through `structuredCall`, and its tests must use `fakeClient`. Tests never call the real API, because that costs money.
+- Changes to the spend cap need tests for both an allowed and a blocked call.
+
+## Mocks, Fakes, and Fixtures
+- `fakeClient(response)` stands in for `Anthropic` and exposes `parse` as a `vi.fn`.
+- `memoryCap(cap, now)` gives a `SpendCap` backed by in-memory SQLite, with a fixed clock.
+
+## Known Flaky Tests
+None — keep it that way.
