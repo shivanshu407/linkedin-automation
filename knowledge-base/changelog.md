@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-12-10 — Network time limits and retries (ISSUE-005)
+**What**: Every Apify and Telegram request now has a time limit. Connection drops are retried where that's safe (never when starting an Apify run). Each search waits on Apify for at most 15 minutes.
+**Why**: A `/search` reply was lost to a connection reset, and calls had no timeouts.
+**Impact**: Fewer lost messages on a flaky line; a rare duplicate Telegram message is possible. New `src/net.ts`; `TelegramApi` takes an optional `pause` as its 3rd argument.
+**Files Changed**: `src/net.ts` + test, `src/leads/apify.ts` + test, `src/telegram/api.ts` + new `api.test.ts`, `knowledge-base/{known-issues,changelog}.md`
+**Tests**: 209/209 pass; `tsc --noEmit` clean. Bot restarted.
+**Commit**: not committed yet
+
 ## 2026-12-10 — Connect under "More" (ISSUE-004)
 **What**: Connection requests on creator profiles: exact-person matching (never sidebar suggestions), a full mouse press on the menu item, wider invitation-window detection, and confirmation via notice or Pending under More. A new `NO_DIALOG` error is reported when nothing opens.
 **Why**: Sana Altaf's retry reported UNCONFIRMED and nothing was sent; reading her live profile showed the cause.

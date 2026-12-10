@@ -98,3 +98,29 @@ describe("ApifyPostSource", () => {
     await expect(source.monthlyUsage()).resolves.toEqual({ usedUsd: 1.2, limitUsd: 5 });
   });
 });
+
+describe("ApifyClient resilience (search hung on a dropped connection, 2026-12-10)", () => {
+  it("puts a time limit on every request", async () => {
+    const fetchImpl = vi.fn().mockResolvedValue(json({ data: { current: { monthlyUsageUsd: 1 }, limits: { maxMonthlyUsageUsd: 5 } } }));
+    await new ApifyPostSource("tok", fetchImpl as unknown as typeof fetch).monthlyUsage();
+    expect(fetchImpl.mock.calls[0]![1].signal).toBeInstanceOf(AbortSignal);
+  });
+
+  it("retries a dropped status check instead of failing or hanging", async () => {
+    const fetchImpl = vi
+      .fn()
+      .mockResolvedValueOnce(json({ data: { id: "r", status: "RUNNING", defaultDatasetId: "ds" } }))
+      .mockRejectedValueOnce(new TypeError("fetch failed"))
+      .mockResolvedValueOnce(json({ data: { id: "r", status: "SUCCEEDED", defaultDatasetId: "ds" } }))
+      .mockResolvedValueOnce(json([item]));
+    const source = new ApifyPostSource("tok", fetchImpl as unknown as typeof fetch, async () => {});
+    await expect(source.search({ queries: ["x"], maxPostsPerQuery: 1 })).resolves.toHaveLength(1);
+  });
+
+  it("never retries starting a run, so a search can't be started (and paid for) twice", async () => {
+    const fetchImpl = vi.fn().mockRejectedValue(new TypeError("fetch failed"));
+    const source = new ApifyPostSource("tok", fetchImpl as unknown as typeof fetch, async () => {});
+    await expect(source.search({ queries: ["x"], maxPostsPerQuery: 1 })).rejects.toThrow("fetch failed");
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+  });
+});

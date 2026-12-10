@@ -1,4 +1,5 @@
 import { setTimeout as sleep } from "node:timers/promises";
+import { withRetry } from "../net.js";
 import { cleanLinkedInUrl, type LinkedInPost } from "./post.js";
 
 /**
@@ -65,6 +66,11 @@ export function toPost(item: SearchItem): LinkedInPost | undefined {
 }
 
 const TERMINAL = new Set(["SUCCEEDED", "FAILED", "ABORTED", "TIMED-OUT"]);
+/** waitForFinish=60 holds a request up to 60s, so allow 90s; everything else gets 60s. */
+const POLL_TIMEOUT_MS = 90_000;
+const REQUEST_TIMEOUT_MS = 60_000;
+/** A search never waits on Apify longer than this; whatever the run collected by then is used. */
+const MAX_RUN_WAIT_MS = 15 * 60_000;
 
 /** Thin Apify API client: run an actor to the end and read its results. Shared by every scraper we use. */
 export class ApifyClient {
@@ -74,11 +80,19 @@ export class ApifyClient {
     private readonly pollPause: (ms: number) => Promise<unknown> = sleep,
   ) {}
 
-  private async api<T>(path: string, init?: { method?: string; body?: unknown }): Promise<T> {
+  /** Every request has a time limit. Reads (GET) retry connection errors; starting a run (POST) never does, so it can't start twice. */
+  private api<T>(path: string, init?: { method?: string; body?: unknown }): Promise<T> {
+    const method = init?.method ?? "GET";
+    const once = () => this.request<T>(path, method, init?.body);
+    return method === "GET" ? withRetry(once, 3, this.pollPause) : once();
+  }
+
+  private async request<T>(path: string, method: string, body: unknown): Promise<T> {
     const res = await this.fetchImpl(`https://api.apify.com/v2${path}`, {
-      method: init?.method ?? "GET",
+      method,
       headers: { Authorization: `Bearer ${this.token}`, "content-type": "application/json" },
-      body: init?.body === undefined ? undefined : JSON.stringify(init.body),
+      body: body === undefined ? undefined : JSON.stringify(body),
+      signal: AbortSignal.timeout(path.includes("waitForFinish") ? POLL_TIMEOUT_MS : REQUEST_TIMEOUT_MS),
     });
     const json = (await res.json().catch(() => ({}))) as { data?: T; error?: { type?: string; message?: string } } & T;
     if (!res.ok) {
@@ -100,7 +114,8 @@ export class ApifyClient {
       body: input,
     });
     // waitForFinish holds the request up to 60s, so this loop rarely spins more than a few times.
-    for (let i = 0; i < 30 && !TERMINAL.has(run.status); i++) {
+    const deadline = Date.now() + MAX_RUN_WAIT_MS;
+    for (let i = 0; i < 30 && !TERMINAL.has(run.status) && Date.now() < deadline; i++) {
       run = await this.api(`/actor-runs/${run.id}?waitForFinish=60`);
       if (!TERMINAL.has(run.status)) await this.pollPause(1000);
     }

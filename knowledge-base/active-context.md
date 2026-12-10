@@ -1,7 +1,7 @@
 ## Current Status
 **Last Updated**: 2026-12-10
 **Last Agent Session**: Switched the search to harvestapi, with a free filter and a Haiku gate before Opus. Before that: the Telegram bot, the hourly cycle, `/profile` voice, Claude pacing. **The bot was STARTED on 2026-12-10** at the user's request, on the free Apify plan. Since 08:36 UTC it searches every 3 hours by relevance over the last 24 hours (see `search-cycle.md`, "Query test"). It runs on the user's laptop from this session, so it stops if the laptop or the session closes.
-**Test Suite Status**: pass. `npm test`: 198/198 across 27 files; `npm run typecheck`: clean.
+**Test Suite Status**: pass. `npm test`: 209/209 across 29 files; `npm run typecheck`: clean.
 
 ## In Progress
 - [x] Telegram bot: lead cards with Approve / Don't respond / Edit and the Claude rewrite loop (see `telegram.md`)

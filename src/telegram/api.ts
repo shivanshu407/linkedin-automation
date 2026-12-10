@@ -1,3 +1,4 @@
+import { withRetry } from "../net.js";
 // Minimal Telegram Bot API client over fetch. Only the calls this bot needs.
 
 export interface InlineButton {
@@ -49,13 +50,26 @@ export class TelegramApi implements TelegramPort {
   constructor(
     private readonly token: string,
     private readonly fetchImpl: typeof fetch = fetch,
+    private readonly pause: (ms: number) => Promise<unknown> = (ms) => new Promise((r) => setTimeout(r, ms)),
   ) {}
 
-  private async call<T>(method: string, body: Record<string, unknown>): Promise<T> {
+  /**
+   * Every call has a time limit (long polls get their poll time plus 15s). Messages and edits retry
+   * connection drops twice, so a flaky line doesn't lose a lead card or a reply; a rare duplicate is the
+   * lesser evil. getUpdates isn't retried here because the polling loop already retries it.
+   */
+  private call<T>(method: string, body: Record<string, unknown>): Promise<T> {
+    const once = () => this.request<T>(method, body);
+    return method === "getUpdates" ? once() : withRetry(once, 2, this.pause);
+  }
+
+  private async request<T>(method: string, body: Record<string, unknown>): Promise<T> {
+    const timeoutMs = method === "getUpdates" ? (Number(body.timeout ?? 0) + 15) * 1000 : 30_000;
     const res = await this.fetchImpl(`https://api.telegram.org/bot${this.token}/${method}`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify(body),
+      signal: AbortSignal.timeout(timeoutMs),
     });
     const json = (await res.json()) as { ok: boolean; result?: T; description?: string };
     if (!json.ok) throw new TelegramApiError(method, json.description ?? `HTTP ${res.status}`);
