@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import type { LinkedInPost } from "../leads/post.js";
 import { memoryDeps } from "../test-helpers.js";
-import { draftReply, reviseDraft } from "./drafter.js";
+import { sampleVoice } from "../sender/fixtures.js";
+import { COMPANY_FACTS, draftReply, drafterSystem, reviseDraft } from "./drafter.js";
 import type { PostScore } from "./scorer.js";
 
 const post: LinkedInPost = {
@@ -50,5 +51,29 @@ describe("reviseDraft", () => {
     expect(content).toContain("<comment>old comment</comment>");
     expect(content).toContain("<sender_instructions>drop the time-zone line</sender_instructions>");
     expect(content).toContain(`<post_text>\n${post.text}\n</post_text>`);
+  });
+});
+
+describe("drafting tone", () => {
+  it("positions Acceleret as an established 5-year company and forbids underselling", () => {
+    const system = drafterSystem(sampleVoice);
+    expect(system).toContain("5 years in business");
+    expect(system).not.toMatch(/small (senior )?(software )?team from India/);
+    expect(system).toContain('Never undersell: no "small team"');
+    expect(system).toContain("Never oversell either");
+    expect(drafterSystem()).toContain(COMPANY_FACTS);
+  });
+
+  it("gives the drafter the sender's real work so it can cite it, and only that", () => {
+    const system = drafterSystem(sampleVoice, "Experience:\n- Founder at Techgeekz Services (5 yrs)");
+    expect(system).toContain("## Their background and work (from their own LinkedIn profile and posts)");
+    expect(system).toContain("- Founder at Techgeekz Services (5 yrs)");
+    expect(system).toContain("Never invent clients, case studies, numbers");
+  });
+
+  it("uses the stored background when drafting", async () => {
+    const { deps, parse } = memoryDeps({ parsed_output: { comment: "c", dm: "d" } });
+    await draftReply({ ...deps, voice: () => sampleVoice, background: () => "BACKGROUND-MARKER" }, post, score);
+    expect(parse.mock.calls[0]![0].system[0].text).toContain("BACKGROUND-MARKER");
   });
 });

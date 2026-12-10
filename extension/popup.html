@@ -1,0 +1,30 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <style>
+      body { font: 13px/1.4 system-ui, sans-serif; width: 300px; margin: 12px; color: #1d1d1f; }
+      h1 { font-size: 14px; margin: 0 0 8px; }
+      label { display: flex; gap: 8px; align-items: center; margin: 6px 0; }
+      .status { background: #f2f2f4; border-radius: 6px; padding: 8px; margin: 10px 0; white-space: pre-line; }
+      .dry { color: #9a6700; }
+      button { width: 100%; padding: 6px; margin-top: 4px; }
+      details { margin-top: 10px; }
+      input[type="text"] { width: 100%; box-sizing: border-box; }
+    </style>
+  </head>
+  <body>
+    <h1>Acceleret LinkedIn Sender</h1>
+    <label><input type="checkbox" id="enabled" /> Sending on</label>
+    <label class="dry"><input type="checkbox" id="dryRun" /> Dry run (find everything, click nothing)</label>
+    <div class="status" id="status">Loading…</div>
+    <button id="check">Check now</button>
+    <details>
+      <summary>Connection</summary>
+      <label>Bot address <input type="text" id="apiUrl" /></label>
+      <label>Token <input type="text" id="token" placeholder="from config.local.json" /></label>
+      <button id="save">Save</button>
+    </details>
+    <script src="popup.js" type="module"></script>
+  </body>
+</html>

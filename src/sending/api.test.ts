@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { AppState, openDb } from "../db.js";
 import { sampleScore, samplePost } from "../leads/fixtures.js";
 import { LeadStore } from "../leads/store.js";
-import { createSendApi } from "./api.js";
+import { createSendApi, type ResultInfo } from "./api.js";
 import { SendQueue, type SendJob } from "./queue.js";
 
 const TOKEN = "test-token-123";
@@ -15,14 +15,23 @@ async function setup() {
   const store = new LeadStore(db);
   const queue = new SendQueue(db, new AppState(db));
   const results: SendJob[] = [];
-  const server = createSendApi({ queue, token: TOKEN, onResult: (j) => void results.push(j) });
+  const infos: ResultInfo[] = [];
+  const server = createSendApi({
+    queue,
+    token: TOKEN,
+    onResult: (j, info) => {
+      results.push(j);
+      infos.push(info);
+      if (info.detail === "explode") throw new Error("telegram down");
+    },
+  });
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
   close = () => server.close();
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   const call = (path: string, init: RequestInit = {}, token = TOKEN) =>
     fetch(base + path, { ...init, headers: { authorization: `Bearer ${token}`, "content-type": "application/json", ...init.headers } });
   const leadId = store.createLead({ ...samplePost, authorUrl: "https://www.linkedin.com/in/sam/" }, sampleScore, { comment: "Nice idea", dm: "d" });
-  return { queue, store, call, results, lead: store.getLead(leadId)! };
+  return { queue, store, call, results, infos, lead: store.getLead(leadId)! };
 }
 
 describe("send API", () => {
@@ -67,5 +76,25 @@ describe("send API", () => {
     const { call } = await setup();
     expect((await call("/v1/jobs/1/result", { method: "POST", body: JSON.stringify({ ok: "yes" }) })).status).toBe(400);
     expect((await call("/v1/jobs/999/result", { method: "POST", body: JSON.stringify({ ok: true }) })).status).toBe(404);
+  });
+
+  it("puts a dry-run job back in the queue and pauses sending, so nothing counts as sent", async () => {
+    const { call, queue, lead, infos } = await setup();
+    queue.enqueueLead(lead);
+    const { job } = (await (await call("/v1/jobs/next")).json()) as { job: { id: number } };
+    const res = await call(`/v1/jobs/${job.id}/result`, { method: "POST", body: JSON.stringify({ ok: true, dryRun: true, detail: "found it" }) });
+    expect(res.status).toBe(200);
+    expect(queue.get(job.id)!.status).toBe("queued");
+    expect(queue.isPaused()).toBe(true);
+    expect(infos).toEqual([{ dryRun: true, detail: "found it" }]);
+  });
+
+  it("still answers 200 when the Telegram notification fails, so the helper never repeats the action", async () => {
+    const { call, queue, lead } = await setup();
+    queue.enqueueLead(lead);
+    const { job } = (await (await call("/v1/jobs/next")).json()) as { job: { id: number } };
+    const res = await call(`/v1/jobs/${job.id}/result`, { method: "POST", body: JSON.stringify({ ok: true, detail: "explode" }) });
+    expect(res.status).toBe(200);
+    expect(queue.get(job.id)!.status).toBe("sent");
   });
 });

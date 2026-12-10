@@ -7,6 +7,8 @@ import { loadSearchConfig } from "../leads/searches.js";
 import { runCycle, summaryText } from "../pipeline.js";
 import { CycleScheduler } from "../scheduler.js";
 import { handleProfileCommand } from "../sender/refresh.js";
+import { createSendApi } from "../sending/api.js";
+import { SendQueue } from "../sending/queue.js";
 import { TelegramApi } from "./api.js";
 import { LeadBot } from "./bot.js";
 
@@ -36,6 +38,9 @@ const scheduler = new CycleScheduler(
 );
 
 const apify = new ApifyClient(apifyToken);
+// The Chrome sender is optional: without SENDER_API_TOKEN, Approve only sends copy-paste text.
+const senderToken = process.env.SENDER_API_TOKEN?.trim();
+const sendQueue = senderToken ? new SendQueue(db, new AppState(db)) : undefined;
 bot = new LeadBot(
   api,
   store,
@@ -47,7 +52,15 @@ bot = new LeadBot(
     return "🔎 Searching LinkedIn now. Leads will arrive here, then a summary.";
   },
   (link) => handleProfileCommand(link, { apify, deps, senders, notify: (t) => bot.notify(t) }),
+  sendQueue,
 );
+
+if (sendQueue && senderToken) {
+  const port = Number(process.env.SENDER_API_PORT ?? 47615);
+  createSendApi({ queue: sendQueue, token: senderToken, onResult: (job, info) => bot.sendResult(job, info) }).listen(port, "127.0.0.1", () =>
+    console.log(`Chrome sender API on http://127.0.0.1:${port} (${sendQueue.isPaused() ? "paused" : "active"})`),
+  );
+}
 
 let stopping = false;
 process.on("SIGINT", () => (stopping = true));

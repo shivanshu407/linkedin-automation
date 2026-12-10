@@ -5,6 +5,8 @@ import { LeadStore } from "../leads/store.js";
 import { memoryDeps, type FakeResponse } from "../test-helpers.js";
 import type { SendOptions, TelegramPort, TgMessage, TgUpdate } from "./api.js";
 import { LeadBot } from "./bot.js";
+import { AppState } from "../db.js";
+import { SendQueue } from "../sending/queue.js";
 
 const OWNER = 848569172;
 const STRANGER = 111;
@@ -184,5 +186,102 @@ describe("LeadBot profile command", () => {
     await bot.handleUpdate(text("/profile"));
     expect(links).toEqual(["linkedin.com/in/me", undefined]);
     expect(tg.sent.map((m) => m.text)).toEqual(["ok", "ok"]);
+  });
+});
+
+describe("LeadBot with the Chrome sender", () => {
+  function setupSending(authorUrl: string | undefined = "https://www.linkedin.com/in/sam/") {
+    const { deps, db } = memoryDeps({ parsed_output: { comment: "c", dm: "d" } });
+    const store = new LeadStore(db);
+    const tg = new FakeTelegram();
+    const queue = new SendQueue(db, new AppState(db));
+    const bot = new LeadBot(tg, store, deps, OWNER, undefined, undefined, queue);
+    const leadId = store.createLead({ ...samplePost, authorUrl }, sampleScore, { comment: "first comment", dm: "first dm" });
+    return { bot, store, tg, queue, leadId };
+  }
+
+  it("on approve, queues the comment and connection request and sends the DM to keep for later", async () => {
+    const { bot, tg, queue, leadId, store } = setupSending();
+    await bot.sendLead(leadId);
+    await bot.handleUpdate(tap(`a:${leadId}`));
+    expect(queue.jobsForLead(leadId).map((j) => j.kind)).toEqual(["comment", "connect"]);
+    expect(tg.edited[0]!.text).toContain("Your Chrome will post the comment, then a connection request.");
+    const texts = tg.sent.map((m) => m.text);
+    expect(texts).toContain("first dm");
+    expect(texts).not.toContain("first comment");
+    expect(store.events(leadId).map((e) => e.action)).toContain("queued");
+  });
+
+  it("says when there's no profile to connect with, and when sending is paused", async () => {
+    const { bot, tg, queue, leadId } = setupSending("https://www.linkedin.com/company/acme/");
+    queue.setPaused(true);
+    await bot.sendLead(leadId);
+    await bot.handleUpdate(tap(`a:${leadId}`));
+    expect(tg.edited[0]!.text).toContain("no personal profile link");
+    expect(tg.sent.map((m) => m.text)).toContain("⏸ Sending is paused, so this goes out after /resume.");
+  });
+
+  it("pauses, resumes and shows the queue", async () => {
+    const { bot, tg, queue } = setupSending();
+    await bot.handleUpdate(text("/pause"));
+    expect(queue.isPaused()).toBe(true);
+    await bot.handleUpdate(text("/resume"));
+    expect(queue.isPaused()).toBe(false);
+    await bot.handleUpdate(text("/queue"));
+    expect(tg.sent.at(-1)!.text).toBe("📋 0 actions waiting.\nLast 24h: 0/15 comments, 0/10 connection requests.");
+  });
+
+  it("reports a sent comment", async () => {
+    const { bot, tg, queue, store, leadId } = setupSending();
+    queue.enqueueLead(store.getLead(leadId)!);
+    const job = queue.finish(queue.claimNext()!.id, true)!;
+    await bot.sendResult(job, { dryRun: false, detail: "comment is showing on the post" });
+    expect(tg.sent.at(-1)!.text).toBe(`✅ Done: comment on ${samplePost.authorName}'s post (comment is showing on the post).`);
+  });
+
+  it("on a failed comment, gives the text to post by hand and says the connection request was cancelled", async () => {
+    const { bot, tg, queue, store, leadId } = setupSending();
+    queue.enqueueLead(store.getLead(leadId)!);
+    const job = queue.finish(queue.claimNext()!.id, false, "NO_COMMENT_BOX: comments are off")!;
+    await bot.sendResult(job, { dryRun: false });
+    const [warn, comment] = tg.sent.slice(-2);
+    expect(warn!.text).toContain("Couldn't send the comment");
+    expect(warn!.text).toContain("The connection request was cancelled too.");
+    expect(warn!.opts!.buttons![0]![0]).toMatchObject({ text: "Open post", url: samplePost.url });
+    expect(comment!.text).toBe("first comment");
+  });
+
+  it("pauses all sending when LinkedIn asks for verification", async () => {
+    const { bot, tg, queue, store, leadId } = setupSending();
+    queue.enqueueLead(store.getLead(leadId)!);
+    const job = queue.finish(queue.claimNext()!.id, false, "CHECKPOINT: LinkedIn wants you to sign in")!;
+    await bot.sendResult(job, { dryRun: false });
+    expect(queue.isPaused()).toBe(true);
+    expect(tg.sent.map((m) => m.text).join("\n")).toContain("All sending is paused");
+  });
+
+  it("doesn't offer the text again when the comment may already be posted", async () => {
+    const { bot, tg, queue, store, leadId } = setupSending();
+    queue.enqueueLead(store.getLead(leadId)!);
+    const job = queue.finish(queue.claimNext()!.id, false, "UNCONFIRMED: clicked but didn't see it")!;
+    await bot.sendResult(job, { dryRun: false });
+    expect(tg.sent.at(-1)!.text).toContain("It may have gone through");
+    expect(tg.sent.map((m) => m.text)).not.toContain("first comment");
+  });
+
+  it("reports a dry run without counting anything as sent", async () => {
+    const { bot, tg, queue, store, leadId } = setupSending();
+    queue.enqueueLead(store.getLead(leadId)!);
+    const claimed = queue.claimNext()!;
+    const job = queue.requeue(claimed.id)!;
+    await bot.sendResult(job, { dryRun: true, detail: 'found the comment box and the "Comment" button' });
+    expect(tg.sent.at(-1)!.text).toContain("🧪 Dry run OK for the comment");
+    expect(queue.get(job.id)!.status).toBe("queued");
+  });
+
+  it("explains sending isn't set up when there's no queue", async () => {
+    const { bot, tg } = setup();
+    await bot.handleUpdate(text("/pause"));
+    expect(tg.sent.at(-1)!.text).toMatch(/isn't set up/);
   });
 });

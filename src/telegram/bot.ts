@@ -2,6 +2,8 @@ import { reviseDraft } from "../claude/drafter.js";
 import { SpendCapReachedError } from "../claude/spend-cap.js";
 import type { ClaudeDeps } from "../claude/structured-call.js";
 import type { LeadStore } from "../leads/store.js";
+import type { ResultInfo } from "../sending/api.js";
+import type { SendJob, SendQueue } from "../sending/queue.js";
 import type { TelegramPort, TgMessage, TgUpdate } from "./api.js";
 import { escapeHtml, leadButtons, leadCardText, parseCallback } from "./card.js";
 
@@ -12,7 +14,9 @@ const HELP =
   "✏️ Edit: type what to change and I rewrite it.\n" +
   "/cancel stops an edit.\n" +
   "/search runs a LinkedIn search now instead of waiting for the schedule.\n" +
-  "/profile <linkedin.com/in/... link> reads that account so drafts sound like its owner. /profile alone shows the current one.";
+  "/profile <linkedin.com/in/... link> reads that account so drafts sound like its owner. /profile alone shows the current one.\n" +
+  "When the Chrome sender is set up, ✅ Approve queues the comment and connection request instead.\n" +
+  "/pause stops all sending, /resume restarts it, /queue shows what's waiting and today's counts.";
 
 /**
  * The Telegram side of lead review. Only the owner's chat is served; everything else is ignored.
@@ -28,6 +32,8 @@ export class LeadBot {
     private readonly onSearch?: () => Promise<string>,
     /** Reads a LinkedIn account for the drafting voice (with a link) or describes the current one (without). */
     private readonly onProfile?: (link?: string) => Promise<string>,
+    /** When set, Approve queues LinkedIn actions for the Chrome sender instead of only sending copy-paste text. */
+    private readonly sending?: SendQueue,
   ) {}
 
   async notify(text: string): Promise<void> {
@@ -77,6 +83,7 @@ export class LeadBot {
       this.store.setStatus(lead.id, "approved");
       this.store.logEvent(lead.id, "approved", `v${lead.draft.version}`);
       await this.tg.answerCallback(cb.id, "Approved");
+      if (this.sending) return this.queueLead(lead.id);
       await this.closeCard(lead.id, "✅ <b>Approved.</b> Copy the two messages below.");
       await this.tg.sendMessage(this.ownerChatId, "💬 Comment for the post 👇", {
         buttons: [[{ text: "Open post", url: lead.post.url }]],
@@ -126,6 +133,10 @@ export class LeadBot {
       await this.tg.sendMessage(this.ownerChatId, this.onProfile ? await this.onProfile(link) : "Profiles aren't set up here.");
       return;
     }
+    if (text === "/pause" || text === "/resume" || text === "/queue") {
+      await this.tg.sendMessage(this.ownerChatId, this.sendingCommand(text));
+      return;
+    }
     if (text === "/cancel") {
       if (editing !== undefined) {
         this.store.setStatus(editing, "pending");
@@ -139,6 +150,71 @@ export class LeadBot {
       return;
     }
     await this.revise(editing, text);
+  }
+
+  private async queueLead(leadId: number): Promise<void> {
+    const lead = this.store.getLead(leadId)!;
+    const jobs = this.sending!.enqueueLead(lead);
+    this.store.logEvent(lead.id, "queued", jobs.map((j) => j.kind).join(","));
+    const steps = jobs.map((j) => (j.kind === "comment" ? "the comment" : "a connection request")).join(", then ");
+    const noConnect = jobs.length === 1 ? " (no personal profile link, so no connection request)" : "";
+    await this.closeCard(lead.id, `✅ <b>Approved.</b> Your Chrome will post ${steps}${noConnect}.`);
+    if (this.sending!.isPaused()) await this.tg.sendMessage(this.ownerChatId, "⏸ Sending is paused, so this goes out after /resume.");
+    await this.tg.sendMessage(this.ownerChatId, `✉️ DM for ${lead.post.authorName}. Send it once they accept your connection 👇`);
+    await this.tg.sendMessage(this.ownerChatId, lead.draft.dm);
+  }
+
+  private sendingCommand(cmd: string): string {
+    if (!this.sending) return "The Chrome sender isn't set up (no SENDER_API_TOKEN in .env).";
+    if (cmd === "/pause") {
+      this.sending.setPaused(true);
+      return "⏸ Sending paused. Nothing will be posted until /resume.";
+    }
+    if (cmd === "/resume") {
+      this.sending.setPaused(false);
+      return "▶️ Sending resumed.";
+    }
+    const s = this.sending.summary();
+    return [
+      `📋 ${s.queued} action${s.queued === 1 ? "" : "s"} waiting${s.paused ? " (⏸ paused)" : ""}.`,
+      `Last 24h: ${s.sentToday.comment}/${s.limits.perDay.comment} comments, ${s.sentToday.connect}/${s.limits.perDay.connect} connection requests.`,
+    ].join("\n");
+  }
+
+  /** Reports what the Chrome sender did. Verification and weekly-limit problems pause all sending. */
+  async sendResult(job: SendJob, info: ResultInfo): Promise<void> {
+    const lead = this.store.getLead(job.leadId);
+    const name = lead?.post.authorName ?? "the author";
+    const what = job.kind === "comment" ? `comment on ${name}'s post` : job.kind === "connect" ? `connection request to ${name}` : `DM to ${name}`;
+    const detail = info.detail ? ` (${info.detail})` : "";
+    const open = [[{ text: job.kind === "comment" ? "Open post" : "Open profile", url: job.targetUrl }]];
+
+    if (info.dryRun) {
+      this.store.logEvent(job.leadId, "dry_run", `${job.kind}${detail}`);
+      await this.notify(
+        `🧪 Dry run OK for the ${what}${detail}. Nothing was posted.\n⏸ Sending is paused: turn dry run off in the extension, then /resume.`,
+      );
+      return;
+    }
+    if (job.status === "sent") {
+      this.store.logEvent(job.leadId, `sent_${job.kind}`, info.detail);
+      await this.notify(`✅ Done: ${what}${detail}.`);
+      return;
+    }
+
+    const err = job.error ?? "unknown error";
+    this.store.logEvent(job.leadId, "send_failed", `${job.kind}: ${err}`);
+    const stop = /^(CHECKPOINT|LIMIT)\b/.test(err);
+    if (stop) this.sending?.setPaused(true);
+    const lines = [`⚠️ Couldn't send the ${what}: ${err}`];
+    if (stop) lines.push("⏸ All sending is paused. Sort it out in Chrome, then /resume.");
+    if (/^UNCONFIRMED\b/.test(err)) lines.push("It may have gone through: check before doing it by hand.");
+    else if (job.kind === "comment") lines.push("Post it by hand (text below).");
+    if (job.kind === "comment" && this.sending?.jobsForLead(job.leadId).some((j) => j.kind === "connect" && j.status === "cancelled")) {
+      lines.push("The connection request was cancelled too.");
+    }
+    await this.tg.sendMessage(this.ownerChatId, lines.join("\n"), { buttons: open });
+    if (job.kind === "comment" && !/^UNCONFIRMED\b/.test(err)) await this.tg.sendMessage(this.ownerChatId, job.text);
   }
 
   private async revise(leadId: number, instruction: string): Promise<void> {

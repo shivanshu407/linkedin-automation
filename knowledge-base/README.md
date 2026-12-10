@@ -12,7 +12,7 @@
 | Post source  | Apify `monkey.d.scraping/linkedin-post-search-scraper` (free plan, $5/month credit) |
 | Approval     | Telegram bot @Linkedinkabot (Bot API over fetch, polls for updates) |
 | Hosting      | GCP Compute Engine, temporary (planned), then move |
-| Test Runner  | Vitest 5 |
+| Test Runner  | Vitest 5 (jsdom for the Chrome extension's page script) |
 
 ## Directory Structure
 ```
@@ -59,6 +59,7 @@ knowledge-base/  project docs: start here
 | telegram.md       | Before touching the bot, cards or lead review |
 | search-cycle.md   | Before touching search, keywords, markets or scheduling |
 | sender-voice.md   | Before touching the drafting voice or /profile |
+| chrome-sender.md  | Before touching sending, the Chrome extension or LinkedIn page selectors |
 | research.md       | Before choosing tools or how messages get sent |
 | portfolio.md      | Optional: past work, if a reply needs proof |
 | changelog.md      | When tracing history |

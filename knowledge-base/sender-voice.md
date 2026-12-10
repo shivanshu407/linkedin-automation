@@ -43,3 +43,15 @@ Only **public** data is read, without logging in, so the account itself is never
 - `src/telegram/bot.test.ts`: `/profile` routing.
 
 Related: `claude-api.md`, `telegram.md`, `dataset.md`, `search-cycle.md`.
+
+## Positioning, tone and background (2026-12-10)
+- **The user's instruction:** speak like a professional, not underconfident and not overconfident. "We are not a small team, we are not new, we are 5 years into this business and have done a lot of work."
+- **`COMPANY_FACTS`** in `src/claude/drafter.ts` states this. The old "small senior team from India" line is gone; drafts had been repeating it.
+- **Tone rules in `DRAFTER_RULES`:**
+  - never undersell (no "small team", "I'm not sure", "would love the chance", no asking permission);
+  - never oversell (no superlatives or guarantees);
+  - location only inside a concrete working-hours plan, and only when the client's country is known;
+  - end with a stated offer ("Let's do a 15-minute call this week…") rather than "would it be useful?".
+- **Background:** `SenderStore.active().background`, built by `senderBackground(profile_json, posts)`, holds the sender's LinkedIn experience plus their own posts. It reaches the prompt through `ClaudeDeps.background`. Drafts may cite that work when it genuinely fits (for example Kliently, The Travel Nexus portal, Da Wedding) and nothing beyond it.
+- **Active sender:** the user's own profile (linkedin.com/in/theshivanshumishra), read 2026-12-10: 6 posts, 3 roles.
+- **Watch:** drafts sometimes imply experience that isn't in the background (for example "most RevenueCat rejections we see"). The user can fix these with ✏️ Edit; tighten the rules if it recurs.

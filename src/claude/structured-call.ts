@@ -20,6 +20,8 @@ export interface ClaudeDeps {
   log: CallLog;
   /** The sending person's voice, if their LinkedIn profile has been read. Drafts use it. */
   voice?: () => VoiceProfile | undefined;
+  /** The sender's experience and post texts, so drafts can cite real past work. */
+  background?: () => string | undefined;
 }
 
 export class ClaudeRefusedError extends Error {

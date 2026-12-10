@@ -5,7 +5,7 @@ import { memoryDeps } from "../test-helpers.js";
 import { sampleVoice } from "./fixtures.js";
 import { PROFILE_ACTOR } from "./linkedin-account.js";
 import { handleProfileCommand } from "./refresh.js";
-import { SenderStore } from "./store.js";
+import { senderBackground, SenderStore } from "./store.js";
 
 function setup(apifyResult: (actor: string) => unknown[] = (a) => (a === PROFILE_ACTOR ? [{ firstName: "Shivanshu" }] : [{ content: "a post" }])) {
   const { deps, db } = memoryDeps({ parsed_output: sampleVoice });
@@ -54,5 +54,24 @@ describe("SenderStore", () => {
     s.save({ url: "a", profileJson: "{}", posts: [] }, sampleVoice);
     s.save({ url: "b", profileJson: "{}", posts: ["x", "y"] }, { ...sampleVoice, name: "Other" });
     expect(s.active()).toMatchObject({ url: "b", postCount: 2, voice: { name: "Other" } });
+  });
+});
+
+describe("senderBackground", () => {
+  it("lists their roles and their own posts for the drafter", () => {
+    const profile = JSON.stringify({
+      experience: [
+        { position: "Co-Founder", companyName: "Acceleret", duration: "4 mos" },
+        { position: "Founder", companyName: "Techgeekz Services", duration: "5 yrs 11 mos", description: "Custom  software\nfor businesses" },
+      ],
+    });
+    const text = senderBackground(profile, ["We built a members' portal for a travel community."]);
+    expect(text).toContain("- Co-Founder at Acceleret (4 mos)");
+    expect(text).toContain("- Founder at Techgeekz Services (5 yrs 11 mos): Custom software for businesses");
+    expect(text).toContain("<post_1>\nWe built a members' portal for a travel community.\n</post_1>");
+  });
+
+  it("copes with a profile it can't parse", () => {
+    expect(senderBackground("not json", [])).toContain("- (not listed)");
   });
 });

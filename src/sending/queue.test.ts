@@ -124,3 +124,20 @@ describe("SendQueue", () => {
     expect(queue.summary()).toMatchObject({ queued: 1, sentToday: { comment: 1, connect: 0, dm: 0 }, paused: false });
   });
 });
+
+describe("SendQueue after a dry run or manual send", () => {
+  it("requeues a claimed job without using up an attempt", () => {
+    const { queue, approvedLead } = setup();
+    queue.enqueueLead(approvedLead("https://www.linkedin.com/company/x/"));
+    const job = queue.claimNext()!;
+    expect(queue.requeue(job.id)).toMatchObject({ status: "queued", attempts: 0 });
+  });
+
+  it("cancels a lead's unsent jobs", () => {
+    const { queue, approvedLead } = setup();
+    const lead = approvedLead();
+    queue.enqueueLead(lead);
+    expect(queue.cancelLead(lead.id)).toBe(2);
+    expect(queue.claimNext()).toBeUndefined();
+  });
+});

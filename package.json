@@ -12,7 +12,8 @@
     "test:watch": "vitest",
     "typecheck": "tsc --noEmit",
     "export:dataset": "tsx src/dataset/export-cli.ts",
-    "bot": "tsx src/telegram/run.ts"
+    "bot": "tsx src/telegram/run.ts",
+    "sender:setup": "tsx src/sending/setup-cli.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.18.0",
@@ -20,6 +21,7 @@
   },
   "devDependencies": {
     "@types/node": "^26.6.11",
+    "jsdom": "^31.0.1",
     "tsx": "^4.23.15",
     "typescript": "^7.0.2",
     "vitest": "^5.1.2"

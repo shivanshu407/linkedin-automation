@@ -1,5 +1,42 @@
 # Changelog
 
+## 2026-12-10 — Drafts sound like an established company and cite real work
+**What**:
+- The drafting prompt now states Acceleret is an established company, 5 years in business with a lot of shipped work.
+- It forbids underselling and overselling, and asks for a clear next-step offer.
+- It gives the drafter the sender's LinkedIn experience and own posts, so it can cite real work.
+
+The 4 open leads were re-drafted and re-sent to Telegram.
+
+**Why**: The user said the drafts sounded underconfident. The prompt itself had said "a small senior team from India", and the drafts repeated it.
+**Impact**:
+- The drafting system prompt changed. Prompt versions in the dataset change too, by design.
+- `drafterSystem(voice?, background?)`; `ClaudeDeps.background`; `SenderStore.active()` now returns `background`; new `COMPANY_FACTS`.
+- The "don't name past clients" rule is replaced: drafts may cite work from the sender's own posts.
+
+**Files Changed**: `src/claude/{drafter,structured-call}.ts`, `drafter.test.ts`, `src/sender/store.ts`, `refresh.test.ts`, `src/app.ts`, `knowledge-base/{sender-voice,changelog,active-context}.md`
+**Tests**: 172/172 pass; `tsc --noEmit` clean. New tests: the tone facts and rules are in the prompt and the old line is gone; the background is in the prompt and used when drafting; `senderBackground` formatting and parse failure. Live: 4 leads re-drafted ($0.17 of Claude). The new DMs drop "small team" and hedging, end with "Let's do a 15-minute call", and cite Kliently, The Travel Nexus and Da Wedding. Bot restarted.
+**Commit**: not committed yet
+
+## 2026-12-10 — Chrome sender extension; drafts in the user's voice
+**What**: Approve in Telegram now queues the comment and a connection request. A new Chrome extension (`extension/`) performs them from the user's logged-in Chrome and reports back. Added `/pause`, `/resume` and `/queue`. The drafting voice now comes from the user's own profile (Shivanshu Mishra, Co-Founder at Acceleret; 6 posts read).
+**Why**: The user asked for one-tap sending ("Option B, optimised"), then for the extension to be built.
+**Impact**:
+- With `SENDER_API_TOKEN` set, Approve no longer sends the comment as copy-paste text; it queues it (the DM text is still sent).
+- The bot opens a local API on `127.0.0.1:47615`.
+- New: dev dependency `jsdom`, script `npm run sender:setup`, gitignored `extension/config.local.json`.
+- Queue: `requeue` and `cancelLead`. API: `onResult(job, info)` with `dryRun` and `detail`. `LeadBot` takes an optional 7th argument, `SendQueue`.
+**Files Changed**:
+- Extension: `extension/{manifest.json,background.js,runner.js,actions.js,popup.html,popup.js}`.
+- Sending: `src/sending/{queue,api,setup-cli}.ts` + tests.
+- Bot: `src/telegram/{bot,run}.ts`, `bot.test.ts`.
+- Tests: `src/extension/{actions,runner}.test.js`.
+- Config: `package.json`, `.gitignore`, `.env.example`.
+- Knowledge base: `chrome-sender` (new), `decisions`, `changelog`, `active-context`, `testing`, `README`.
+
+**Tests**: 167/167 pass; `tsc --noEmit` clean. New: 17 extension tests (jsdom page fixtures modelled on LinkedIn's live structure, read read-only in the user's Chrome), 9 bot sending tests, queue requeue/cancel tests, API dry-run and notification-failure tests, and token setup tests. Live: the bot restarted with the sender API; it answered 200 with the token, 401 without it and 403 from a web-page origin. Not yet verified: the extension on real LinkedIn pages. That is the dry run with the user.
+**Commit**: not committed yet
+
 ## 2026-12-10 — Looser qualifying rule
 **What**: `qualifies()` now rejects only clients judged to be in India (`client_country` IN); an unknown location passes. The minimum fit dropped from 7 to 6, and poster type "other" qualifies at fit 8 or more.
 **Why**: Strong posts were being dropped: a USD 150K US RFP (poster "other"), a GBP 22K UK build (fit 6) and a custom transport management system build (country unknown). Short LinkedIn profiles rarely show a location. The user approved.

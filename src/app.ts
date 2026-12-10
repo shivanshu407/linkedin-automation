@@ -18,6 +18,7 @@ export function createApp() {
     cap: new SpendCap(new SqliteSpendStore(db), cfg.claudeMonthlyCapUsd),
     log: new SqliteCallLog(db),
     voice: () => senders.active()?.voice,
+    background: () => senders.active()?.background,
   };
   return { cfg, db, deps, senders, store: new LeadStore(db) };
 }

@@ -8,12 +8,21 @@ import type { SendJob, SendQueue } from "./queue.js";
  *
  *   GET  /v1/health              -> { ok, paused, queued }
  *   GET  /v1/jobs/next           -> 200 { job } | 204 (header x-blocked-reason when blocked)
- *   POST /v1/jobs/:id/result     <- { ok: boolean, error?: string }  -> 200 { job }
+ *   POST /v1/jobs/:id/result     <- { ok: boolean, error?: string, detail?: string, dryRun?: boolean }  -> 200 { job }
+ *
+ * A dry run (the helper found everything but clicked nothing) puts the job back in the queue and pauses
+ * sending, so the user can check the result before anything is posted.
  */
+export interface ResultInfo {
+  dryRun: boolean;
+  /** What the helper saw, e.g. 'found the "Comment" button' or "already pending". */
+  detail?: string;
+}
+
 export function createSendApi(opts: {
   queue: SendQueue;
   token: string;
-  onResult?: (job: SendJob) => void | Promise<void>;
+  onResult?: (job: SendJob, info: ResultInfo) => void | Promise<void>;
 }): Server {
   const expected = Buffer.from(`Bearer ${opts.token}`);
 
@@ -62,11 +71,24 @@ export function createSendApi(opts: {
       }
       const m = /^\/v1\/jobs\/(\d+)\/result$/.exec(url.pathname);
       if (req.method === "POST" && m) {
-        const body = (await readJson(req)) as { ok?: unknown; error?: unknown };
+        const body = (await readJson(req)) as { ok?: unknown; error?: unknown; detail?: unknown; dryRun?: unknown };
         if (typeof body.ok !== "boolean") return send(res, 400, { error: "ok must be true or false" });
-        const job = opts.queue.finish(Number(m[1]), body.ok, typeof body.error === "string" ? body.error.slice(0, 500) : undefined);
+        const id = Number(m[1]);
+        const info: ResultInfo = { dryRun: body.dryRun === true, detail: typeof body.detail === "string" ? body.detail.slice(0, 300) : undefined };
+        let job: SendJob | undefined;
+        if (info.dryRun && body.ok) {
+          job = opts.queue.requeue(id);
+          if (job) opts.queue.setPaused(true);
+        } else {
+          job = opts.queue.finish(id, body.ok, typeof body.error === "string" ? body.error.slice(0, 500) : undefined);
+        }
         if (!job) return send(res, 404, { error: "no such job" });
-        await opts.onResult?.(job);
+        try {
+          await opts.onResult?.(job, info);
+        } catch (err) {
+          // The result is already recorded; a failed notification must not make the helper act again.
+          console.error("send result notification failed:", err);
+        }
         return send(res, 200, { job });
       }
       return send(res, 404, { error: "not found" });

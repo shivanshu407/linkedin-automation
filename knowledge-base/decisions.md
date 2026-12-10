@@ -109,3 +109,15 @@
 **Decision**: Sort by relevance, over the last 24 hours, every 3 hours, 20 posts per query, using the 5 best-performing query styles.
 **Alternatives Considered**: Newest first with more posts per run (pays for more noise). Weekly windows (leads too stale to reply to). Google search of LinkedIn posts (returned no posts). The founder-author filter (skewed to Indian, equity-only posts).
 **Consequences**: About the same Apify cost as before. Leads arrive up to 3 hours late, plus LinkedIn's own delay. Repeats in overlapping windows are paid for in Apify, not Claude.
+
+## Decision: Send approved actions through a Chrome extension in the user's own browser
+**Date**: 2026-12-10
+**Status**: Accepted (the user asked for one-tap sending, then said "now build the chrome extension")
+**Context**: The user wants LinkedIn actions done automatically after approval. LinkedIn's terms ban automation whatever the approval; the account risk is the user's to accept, and they accepted it.
+**Decision**: A Manifest V3 extension in the user's logged-in Chrome. It polls a token-protected local API (127.0.0.1 only, web-page origins refused), opens each target in a background tab, posts the comment, then sends a connection request with no note, and verifies each result. Caps: 15 comments and 10 connection requests a day, at least 4 minutes apart. It starts in dry run. It pauses itself on checkpoint or limit pages.
+**Alternatives Considered**:
+- A headless browser, locally or on GCP: the easiest kind to detect, and a GCP login from a data-centre address looks suspicious.
+- Unipile and similar services: EUR 49+ a month, server-side.
+- Claude driving Chrome on request: needs a chat go-ahead for every send.
+- Stealth or anti-detection techniques: refused by Claude, because their only purpose is deceiving LinkedIn's checks.
+**Consequences**: Sending works only while the laptop is on with Chrome open. DMs stay manual until a later step automates them for accepted connections. Selectors are written against accessible labels and need maintenance when LinkedIn's layout changes.

@@ -182,6 +182,23 @@ export class SendQueue {
     return this.get(id);
   }
 
+  /** Puts a claimed job back in the queue without using up an attempt (after a dry run). */
+  requeue(id: number): SendJob | undefined {
+    this.db
+      .prepare("UPDATE send_jobs SET status = 'queued', claimed_at = NULL, attempts = MAX(attempts - 1, 0) WHERE id = ? AND status = 'claimed'")
+      .run(id);
+    return this.get(id);
+  }
+
+  /** Cancels a lead's unsent jobs (e.g. when the user does it by hand). Returns how many were cancelled. */
+  cancelLead(leadId: number): number {
+    return Number(
+      this.db
+        .prepare("UPDATE send_jobs SET status = 'cancelled', finished_at = ? WHERE lead_id = ? AND status IN ('queued', 'claimed')")
+        .run(this.iso(), leadId).changes,
+    );
+  }
+
   /** Counts for /queue. */
   summary(): { queued: number; sentToday: Record<JobKind, number>; paused: boolean; limits: SendLimits } {
     const { n } = this.db.prepare("SELECT COUNT(*) AS n FROM send_jobs WHERE status IN ('queued', 'claimed')").get() as { n: number };

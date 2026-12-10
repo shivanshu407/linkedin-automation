@@ -1,0 +1,90 @@
+import { describe, expect, it, vi } from "vitest";
+import { createRunner } from "../../extension/runner.js";
+
+function fakeChrome({ tabUrl = "https://www.linkedin.com/posts/x", result = { ok: true, detail: "comment is showing on the post" }, storage = {} } = {}) {
+  const store = { token: "tok", dryRun: false, ...storage };
+  const calls = [];
+  const chrome = {
+    storage: {
+      local: {
+        get: async (keys) => Object.fromEntries([keys].flat().map((k) => [k, store[k]])),
+        set: async (o) => void Object.assign(store, o),
+      },
+    },
+    tabs: {
+      create: async (o) => (calls.push(["create", o]), { id: 7 }),
+      get: async () => ({ id: 7, status: "complete", url: tabUrl }),
+      remove: async (id) => void calls.push(["remove", id]),
+    },
+    scripting: {
+      executeScript: async (o) => {
+        calls.push(o.files ? ["inject", o.files] : ["run", o.args]);
+        return o.files ? [] : [{ result }];
+      },
+    },
+  };
+  return { chrome, calls, store };
+}
+
+const response = (status, body, headers = {}) => new Response(body === undefined ? null : JSON.stringify(body), { status, headers });
+const job = { id: 3, kind: "comment", targetUrl: "https://www.linkedin.com/posts/x", text: "hello" };
+
+describe("extension runner", () => {
+  it("does nothing but record the reason when no action is due", async () => {
+    const { chrome, calls, store } = fakeChrome();
+    const fetchImpl = vi.fn().mockResolvedValue(response(204, undefined, { "x-blocked-reason": "spacing" }));
+    await expect(createRunner({ chrome, fetchImpl }).tick()).resolves.toBe("idle");
+    expect(calls).toEqual([]);
+    expect(store.status.state).toBe("Waiting (spacing)");
+    expect(fetchImpl.mock.calls[0][1].headers.authorization).toBe("Bearer tok");
+  });
+
+  it("performs a due action in a background tab, reports the result, and closes the tab", async () => {
+    const { chrome, calls } = fakeChrome();
+    const fetchImpl = vi.fn().mockResolvedValueOnce(response(200, { job })).mockResolvedValueOnce(response(200, {}));
+    await expect(createRunner({ chrome, fetchImpl }).tick()).resolves.toBe("done");
+    expect(calls).toEqual([
+      ["create", { url: job.targetUrl, active: false }],
+      ["inject", ["actions.js"]],
+      ["run", [{ kind: "comment", text: "hello" }, false]],
+      ["remove", 7],
+    ]);
+    const [url, init] = fetchImpl.mock.calls[1];
+    expect(url).toBe("http://127.0.0.1:47615/v1/jobs/3/result");
+    expect(JSON.parse(init.body)).toEqual({ ok: true, detail: "comment is showing on the post", dryRun: false });
+  });
+
+  it("marks a successful dry run as a dry run, so the bot doesn't count it as sent", async () => {
+    const { chrome, calls } = fakeChrome({ storage: { dryRun: true }, result: { ok: true, detail: "found it" } });
+    const fetchImpl = vi.fn().mockResolvedValueOnce(response(200, { job })).mockResolvedValueOnce(response(200, {}));
+    await createRunner({ chrome, fetchImpl }).tick();
+    expect(calls[2]).toEqual(["run", [{ kind: "comment", text: "hello" }, true]]);
+    expect(JSON.parse(fetchImpl.mock.calls[1][1].body)).toMatchObject({ ok: true, dryRun: true });
+  });
+
+  it("reports CHECKPOINT without touching the page when LinkedIn redirects to sign-in", async () => {
+    const { chrome, calls } = fakeChrome({ tabUrl: "https://www.linkedin.com/checkpoint/lg/login" });
+    const fetchImpl = vi.fn().mockResolvedValueOnce(response(200, { job })).mockResolvedValueOnce(response(200, {}));
+    await expect(createRunner({ chrome, fetchImpl }).tick()).resolves.toBe("failed");
+    expect(calls.map((c) => c[0])).toEqual(["create", "remove"]);
+    expect(JSON.parse(fetchImpl.mock.calls[1][1].body).error).toMatch(/^CHECKPOINT/);
+  });
+
+  it("stays quiet when turned off, and says so when the bot isn't running", async () => {
+    const off = fakeChrome({ storage: { enabled: false } });
+    const fetchOff = vi.fn();
+    await expect(createRunner({ chrome: off.chrome, fetchImpl: fetchOff }).tick()).resolves.toBe("off");
+    expect(fetchOff).not.toHaveBeenCalled();
+
+    const down = fakeChrome();
+    const fetchDown = vi.fn().mockRejectedValue(new TypeError("fetch failed"));
+    await expect(createRunner({ chrome: down.chrome, fetchImpl: fetchDown }).tick()).resolves.toBe("offline");
+    expect(down.store.status.state).toBe("Bot not running on this laptop");
+  });
+
+  it("uses the token from config.local.json when none is saved, and starts in dry run", async () => {
+    const { chrome } = fakeChrome({ storage: { token: undefined, dryRun: undefined } });
+    const s = await createRunner({ chrome, loadDefaults: async () => ({ token: "from-file" }) }).settings();
+    expect(s).toMatchObject({ token: "from-file", dryRun: true, enabled: true });
+  });
+});
