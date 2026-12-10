@@ -81,10 +81,16 @@
     }
   }
 
+  // Comment text can sit in a <p>/<span> that also holds other elements (a line break, "…more"), so match
+  // by the element's whole text, skipping anything inside or around the editor.
   function commentVisible(text, editor) {
     const snippet = norm(text).slice(0, 60);
-    return [...document.querySelectorAll("p, span, div")].some(
-      (el) => el.children.length === 0 && !editor?.contains(el) && !el.closest('[contenteditable="true"]') && textOf(el).includes(snippet),
+    return [...document.querySelectorAll("p, span")].some(
+      (el) =>
+        !editor?.contains(el) &&
+        !el.closest('[contenteditable="true"]') &&
+        !el.querySelector('[contenteditable="true"]') &&
+        norm(el.textContent).includes(snippet),
     );
   }
 

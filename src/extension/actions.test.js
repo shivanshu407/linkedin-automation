@@ -11,7 +11,7 @@ const run = (job, opts) => globalThis.liActions.run(job, opts);
 const TEXT = "Done RevenueCat setups and App Store review notes before. Happy to help.";
 
 /** A post page: the action-bar "Comment" button, the comment editor, and a "Report this ad" form. */
-function postPage({ editor = true, showsComment = true } = {}) {
+function postPage({ editor = true, showsComment = true, renderComment = (t) => `<p>${t}</p>` } = {}) {
   history.replaceState(null, "", "/posts/blakewisz_activity-1");
   document.body.innerHTML = `
     <main>
@@ -32,7 +32,7 @@ function postPage({ editor = true, showsComment = true } = {}) {
         b.textContent = "Comment";
         b.addEventListener("click", () => {
           clicks.push("submit");
-          if (showsComment) document.querySelector("#comments").innerHTML = `<p>${ed.textContent}</p>`;
+          if (showsComment) document.querySelector("#comments").innerHTML = renderComment(ed.textContent);
           ed.textContent = "";
         });
         document.querySelector("#actions").append(b);
@@ -99,6 +99,11 @@ describe("comment", () => {
     await expect(run({ kind: "comment", text: TEXT })).resolves.toEqual({ ok: true, detail: "comment is showing on the post" });
     expect(clicks).toEqual(["submit"]);
     expect(document.querySelector("#comments").textContent).toBe(TEXT);
+  });
+
+  it("confirms a comment LinkedIn renders with nested elements inside the text (seen live on 2026-12-10)", async () => {
+    postPage({ renderComment: (t) => `<div><p><span>${t.slice(0, 40)}<br>${t.slice(40)}<button>…more</button></span></p></div>` });
+    await expect(run({ kind: "comment", text: TEXT })).resolves.toEqual({ ok: true, detail: "comment is showing on the post" });
   });
 
   it("in a dry run finds the box and button, clicks nothing, and leaves the box empty", async () => {

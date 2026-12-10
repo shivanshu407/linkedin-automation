@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-12-10 — First live sends; fix false "unconfirmed" comment check
+**What**: The first 4 real comments went out: Blake Wisz, Meet Malhi and GROWTHS LABS were confirmed. Project Wire was reported UNCONFIRMED but was live, so the comment check is fixed (ISSUE-002).
+**Why**: The check missed comment text nested inside other elements.
+**Impact**: Fewer false "check before posting by hand" messages. The user must reload the extension to get it.
+**Files Changed**: `extension/actions.js`, `src/extension/actions.test.js`, `knowledge-base/{known-issues,changelog}.md`
+**Tests**: 176/176 pass. The new regression test fails on the old code and passes with the fix. Live: the Project Wire post was checked read-only in the user's Chrome and the comment is there; job 3 corrected to `sent`, and the user was told in Telegram.
+**Commit**: not committed yet
+
 ## 2026-12-10 — Approved actions go out together
 **What**: Removed the 4-minute gap between LinkedIn actions (`minGapMinutes` is now 0). The extension performs every due action in one poll instead of one per minute.
 **Why**: The user: volume is low, so send them together, within about a minute.
