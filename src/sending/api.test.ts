@@ -1,0 +1,71 @@
+import type { AddressInfo } from "node:net";
+import { afterEach, describe, expect, it } from "vitest";
+import { AppState, openDb } from "../db.js";
+import { sampleScore, samplePost } from "../leads/fixtures.js";
+import { LeadStore } from "../leads/store.js";
+import { createSendApi } from "./api.js";
+import { SendQueue, type SendJob } from "./queue.js";
+
+const TOKEN = "test-token-123";
+let close: (() => void) | undefined;
+afterEach(() => close?.());
+
+async function setup() {
+  const db = openDb(":memory:");
+  const store = new LeadStore(db);
+  const queue = new SendQueue(db, new AppState(db));
+  const results: SendJob[] = [];
+  const server = createSendApi({ queue, token: TOKEN, onResult: (j) => void results.push(j) });
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  close = () => server.close();
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const call = (path: string, init: RequestInit = {}, token = TOKEN) =>
+    fetch(base + path, { ...init, headers: { authorization: `Bearer ${token}`, "content-type": "application/json", ...init.headers } });
+  const leadId = store.createLead({ ...samplePost, authorUrl: "https://www.linkedin.com/in/sam/" }, sampleScore, { comment: "Nice idea", dm: "d" });
+  return { queue, store, call, results, lead: store.getLead(leadId)! };
+}
+
+describe("send API", () => {
+  it("refuses requests without the right token", async () => {
+    const { call } = await setup();
+    expect((await call("/v1/health", {}, "wrong")).status).toBe(401);
+  });
+
+  it("refuses requests from ordinary web pages, even with the token", async () => {
+    const { call } = await setup();
+    expect((await call("/v1/health", { headers: { origin: "https://evil.example" } })).status).toBe(403);
+    expect((await call("/v1/health", { headers: { origin: "chrome-extension://abc" } })).status).toBe(200);
+  });
+
+  it("returns 204 with the reason when nothing can be sent", async () => {
+    const { call, queue, lead } = await setup();
+    let res = await call("/v1/jobs/next");
+    expect(res.status).toBe(204);
+    expect(res.headers.get("x-blocked-reason")).toBe("nothing due");
+    queue.enqueueLead(lead);
+    queue.setPaused(true);
+    res = await call("/v1/jobs/next");
+    expect(res.headers.get("x-blocked-reason")).toBe("paused");
+  });
+
+  it("hands out the next job and records the helper's result", async () => {
+    const { call, queue, lead, results } = await setup();
+    queue.enqueueLead(lead);
+
+    const next = await call("/v1/jobs/next");
+    expect(next.status).toBe(200);
+    const { job } = (await next.json()) as { job: { id: number; kind: string; targetUrl: string; text: string } };
+    expect(job).toEqual({ id: job.id, kind: "comment", targetUrl: lead.post.url, text: "Nice idea" });
+
+    const done = await call(`/v1/jobs/${job.id}/result`, { method: "POST", body: JSON.stringify({ ok: true }) });
+    expect(done.status).toBe(200);
+    expect(queue.get(job.id)!.status).toBe("sent");
+    expect(results.map((r) => [r.id, r.status])).toEqual([[job.id, "sent"]]);
+  });
+
+  it("rejects a malformed result and unknown jobs", async () => {
+    const { call } = await setup();
+    expect((await call("/v1/jobs/1/result", { method: "POST", body: JSON.stringify({ ok: "yes" }) })).status).toBe(400);
+    expect((await call("/v1/jobs/999/result", { method: "POST", body: JSON.stringify({ ok: true }) })).status).toBe(404);
+  });
+});

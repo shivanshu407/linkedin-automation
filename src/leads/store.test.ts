@@ -43,3 +43,11 @@ describe("LeadStore", () => {
     expect(s.editingLead()).toBeUndefined();
   });
 });
+
+describe("LeadStore author links", () => {
+  it("keeps the author's profile link with the post", () => {
+    const s = new LeadStore(openDb(":memory:"));
+    const id = s.createLead({ ...samplePost, authorUrl: "https://www.linkedin.com/in/sam/" }, sampleScore, { comment: "c", dm: "d" });
+    expect(s.getLead(id)!.post.authorUrl).toBe("https://www.linkedin.com/in/sam/");
+  });
+});

@@ -26,6 +26,8 @@ interface LeadRow {
   author_headline: string | null;
   author_location: string | null;
   posted_at: string | null;
+  search_region: string | null;
+  author_url: string | null;
 }
 
 export class LeadStore {
@@ -42,12 +44,20 @@ export class LeadStore {
   savePost(post: LinkedInPost): boolean {
     const res = this.db
       .prepare(
-        `INSERT OR IGNORE INTO posts (id, url, text, author_name, author_headline, author_location, posted_at, first_seen)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT OR IGNORE INTO posts (id, url, text, author_name, author_headline, author_location, posted_at, first_seen, search_region, author_url)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(post.id, post.url, post.text, post.authorName, post.authorHeadline ?? null,
-        post.authorLocation ?? null, post.postedAt ?? null, this.ts());
+        post.authorLocation ?? null, post.postedAt ?? null, this.ts(), post.searchRegion ?? null, post.authorUrl ?? null);
     return Number(res.changes) > 0;
+  }
+
+  /**
+   * Un-marks a post that was saved but never reached Claude (e.g. the spend cap blocked it), so a later
+   * cycle can still score it. A post that already became a lead is never removed.
+   */
+  forgetUnscoredPost(postId: string): void {
+    this.db.prepare("DELETE FROM posts WHERE id = ? AND id NOT IN (SELECT post_id FROM leads)").run(postId);
   }
 
   hasPost(postId: string): boolean {
@@ -80,7 +90,7 @@ export class LeadStore {
     const row = this.db
       .prepare(
         `SELECT l.id, l.status, l.tg_message_id, l.score_json, p.id AS post_id, p.url, p.text, p.author_name,
-                p.author_headline, p.author_location, p.posted_at
+                p.author_headline, p.author_location, p.posted_at, p.search_region, p.author_url
          FROM leads l JOIN posts p ON p.id = l.post_id WHERE l.id = ?`,
       )
       .get(leadId) as LeadRow | undefined;
@@ -101,6 +111,8 @@ export class LeadStore {
         authorHeadline: row.author_headline ?? undefined,
         authorLocation: row.author_location ?? undefined,
         postedAt: row.posted_at ?? undefined,
+        searchRegion: row.search_region ?? undefined,
+        authorUrl: row.author_url ?? undefined,
       },
       draft: { version: d.version, comment: d.comment, dm: d.dm },
     };

@@ -33,6 +33,7 @@ describe("qualifies", () => {
 
   it("rejects a client in India however good the fit", () => {
     expect(qualifies({ ...strongLead, outside_india: false, client_country: "IN" })).toBe(false);
+    expect(qualifies({ ...strongLead, client_country: "in", country_confidence: "low" })).toBe(false);
   });
 
   it("rejects recruiters, job seekers and vendors", () => {
@@ -40,9 +41,19 @@ describe("qualifies", () => {
     expect(qualifies({ ...strongLead, poster_type: "vendor_pitching" })).toBe(false);
   });
 
-  it("rejects posts below the fit threshold", () => {
-    expect(qualifies({ ...strongLead, fit_score: 6 })).toBe(false);
-    expect(qualifies({ ...strongLead, fit_score: 6 }, 6)).toBe(true);
+  it("accepts a client whose location is unknown, since most profiles don't show one", () => {
+    expect(qualifies({ ...strongLead, client_country: "unknown", outside_india: false, fit_score: 6 })).toBe(true);
+  });
+
+  it("rejects posts below the fit threshold of 6", () => {
+    expect(qualifies({ ...strongLead, fit_score: 5 })).toBe(false);
+    expect(qualifies({ ...strongLead, fit_score: 6 })).toBe(true);
+    expect(qualifies({ ...strongLead, fit_score: 6 }, 7)).toBe(false);
+  });
+
+  it("accepts relayed projects (poster type other) only at fit 8 or more", () => {
+    expect(qualifies({ ...strongLead, poster_type: "other", fit_score: 8 })).toBe(true);
+    expect(qualifies({ ...strongLead, poster_type: "other", fit_score: 7 })).toBe(false);
   });
 
   it("rejects posts that are not real requirements", () => {

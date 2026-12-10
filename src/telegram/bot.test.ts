@@ -148,3 +148,41 @@ describe("LeadBot", () => {
     expect(store.editingLead()).toBe(second);
   });
 });
+
+describe("LeadBot search command", () => {
+  it("starts a search on /search and replies with what the runner says", async () => {
+    const { deps, db } = memoryDeps({ parsed_output: {} });
+    const tg = new FakeTelegram();
+    let started = 0;
+    const bot = new LeadBot(tg, new LeadStore(db), deps, OWNER, async () => {
+      started++;
+      return "Searching now.";
+    });
+    await bot.handleUpdate(text("/search"));
+    expect(started).toBe(1);
+    expect(tg.sent.at(-1)!.text).toBe("Searching now.");
+  });
+
+  it("sends plain notifications to the owner", async () => {
+    const { deps, db } = memoryDeps({ parsed_output: {} });
+    const tg = new FakeTelegram();
+    await new LeadBot(tg, new LeadStore(db), deps, OWNER).notify("done");
+    expect(tg.sent).toEqual([{ text: "done", opts: undefined }]);
+  });
+});
+
+describe("LeadBot profile command", () => {
+  it("passes the link after /profile to the profile handler, or nothing when there is none", async () => {
+    const { deps, db } = memoryDeps({ parsed_output: {} });
+    const tg = new FakeTelegram();
+    const links: (string | undefined)[] = [];
+    const bot = new LeadBot(tg, new LeadStore(db), deps, OWNER, undefined, async (link) => {
+      links.push(link);
+      return "ok";
+    });
+    await bot.handleUpdate(text("/profile linkedin.com/in/me"));
+    await bot.handleUpdate(text("/profile"));
+    expect(links).toEqual(["linkedin.com/in/me", undefined]);
+    expect(tg.sent.map((m) => m.text)).toEqual(["ok", "ok"]);
+  });
+});

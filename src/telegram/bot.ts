@@ -10,7 +10,9 @@ const HELP =
   "✅ Approve: I send the final text, ready to copy.\n" +
   "🚫 Don't respond: the lead is closed.\n" +
   "✏️ Edit: type what to change and I rewrite it.\n" +
-  "/cancel stops an edit.";
+  "/cancel stops an edit.\n" +
+  "/search runs a LinkedIn search now instead of waiting for the schedule.\n" +
+  "/profile <linkedin.com/in/... link> reads that account so drafts sound like its owner. /profile alone shows the current one.";
 
 /**
  * The Telegram side of lead review. Only the owner's chat is served; everything else is ignored.
@@ -22,7 +24,15 @@ export class LeadBot {
     private readonly store: LeadStore,
     private readonly deps: ClaudeDeps,
     private readonly ownerChatId: number,
+    /** Starts a search cycle now; returns the reply to send. Set by the runner. */
+    private readonly onSearch?: () => Promise<string>,
+    /** Reads a LinkedIn account for the drafting voice (with a link) or describes the current one (without). */
+    private readonly onProfile?: (link?: string) => Promise<string>,
   ) {}
+
+  async notify(text: string): Promise<void> {
+    await this.tg.sendMessage(this.ownerChatId, text);
+  }
 
   async sendLead(leadId: number): Promise<void> {
     const lead = this.store.getLead(leadId);
@@ -105,6 +115,15 @@ export class LeadBot {
 
     if (text === "/start" || text === "/help") {
       await this.tg.sendMessage(this.ownerChatId, HELP);
+      return;
+    }
+    if (text === "/search") {
+      await this.tg.sendMessage(this.ownerChatId, this.onSearch ? await this.onSearch() : "Search isn't set up here.");
+      return;
+    }
+    if (text === "/profile" || text.startsWith("/profile ")) {
+      const link = text.slice("/profile".length).trim() || undefined;
+      await this.tg.sendMessage(this.ownerChatId, this.onProfile ? await this.onProfile(link) : "Profiles aren't set up here.");
       return;
     }
     if (text === "/cancel") {

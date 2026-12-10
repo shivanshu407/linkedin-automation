@@ -57,7 +57,43 @@ export function openDb(path: string): DatabaseSync {
       author_headline TEXT,
       author_location TEXT,
       posted_at TEXT,
-      first_seen TEXT NOT NULL
+      first_seen TEXT NOT NULL,
+      search_region TEXT
+    );
+
+    -- Each reading of the sending account's LinkedIn profile and posts, and the voice Claude learned from it.
+    CREATE TABLE IF NOT EXISTS sender_profiles (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      linkedin_url TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      profile_json TEXT NOT NULL,
+      posts_json TEXT NOT NULL,
+      voice_json TEXT NOT NULL
+    );
+
+    -- Actions the Chrome helper performs on LinkedIn, one row each. Only created from leads the user approved.
+    -- kind: comment | connect | dm. status: queued | claimed | sent | failed | cancelled.
+    CREATE TABLE IF NOT EXISTS send_jobs (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      lead_id INTEGER NOT NULL REFERENCES leads(id),
+      kind TEXT NOT NULL,
+      target_url TEXT NOT NULL,
+      text TEXT NOT NULL,
+      status TEXT NOT NULL,
+      after_job_id INTEGER REFERENCES send_jobs(id),
+      not_before TEXT NOT NULL,
+      attempts INTEGER NOT NULL DEFAULT 0,
+      claimed_at TEXT,
+      finished_at TEXT,
+      error TEXT,
+      created_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS send_jobs_status ON send_jobs (status, not_before);
+
+    -- Small key-value state, e.g. when the last search cycle ran.
+    CREATE TABLE IF NOT EXISTS app_state (
+      key TEXT PRIMARY KEY,
+      value TEXT NOT NULL
     );
 
     -- A post that qualified and was sent to the user for review.
@@ -93,7 +129,30 @@ export function openDb(path: string): DatabaseSync {
       detail TEXT
     );
   `);
+  addColumnIfMissing(db, "posts", "search_region", "TEXT");
+  addColumnIfMissing(db, "posts", "author_url", "TEXT");
   return db;
+}
+
+/** For databases created before a column existed. CREATE TABLE IF NOT EXISTS never alters an existing table. */
+function addColumnIfMissing(db: DatabaseSync, table: string, column: string, type: string): void {
+  const cols = db.prepare(`PRAGMA table_info(${table})`).all() as unknown as { name: string }[];
+  if (!cols.some((c) => c.name === column)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`);
+}
+
+export class AppState {
+  constructor(private readonly db: DatabaseSync) {}
+
+  get(key: string): string | undefined {
+    const row = this.db.prepare("SELECT value FROM app_state WHERE key = ?").get(key) as { value: string } | undefined;
+    return row?.value;
+  }
+
+  set(key: string, value: string): void {
+    this.db
+      .prepare("INSERT INTO app_state (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
+      .run(key, value);
+  }
 }
 
 export class SqliteCallLog implements CallLog {

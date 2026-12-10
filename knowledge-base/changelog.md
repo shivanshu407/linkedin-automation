@@ -1,12 +1,70 @@
 # Changelog
 
+## 2026-12-10 — Looser qualifying rule
+**What**: `qualifies()` now rejects only clients judged to be in India (`client_country` IN); an unknown location passes. The minimum fit dropped from 7 to 6, and poster type "other" qualifies at fit 8 or more.
+**Why**: Strong posts were being dropped: a USD 150K US RFP (poster "other"), a GBP 22K UK build (fit 6) and a custom transport management system build (country unknown). Short LinkedIn profiles rarely show a location. The user approved.
+**Impact**: More leads reach Telegram; expect some with an unknown location. `DEFAULT_MIN_FIT` is now 6; `OTHER_POSTER_MIN_FIT` is 8. The scorer prompt and schema are unchanged, so dataset rows stay comparable.
+**Files Changed**: `src/claude/scorer.ts`, `src/claude/scorer.test.ts`, `knowledge-base/{search-cycle,changelog,active-context}.md`
+**Tests**: 134/134 pass; `tsc --noEmit` clean. The threshold test was changed deliberately (fit 6 now passes). Added tests: an unknown location passes; lowercase "in" with low confidence is still rejected; "other" passes at 8 and fails at 7. Live: re-applied to 39 already-scored posts (no re-scoring), 3 newly qualified, and those 3 were drafted and sent to Telegram. Bot restarted.
+**Commit**: not committed yet
+
+## 2026-12-10 — Search by relevance over the last 24h, every 3 hours
+**What**: Searches are now sorted by relevance over the last 24 hours, every 3 hours, with 20 posts per query. The 5 query styles that found the most buyers in a measured test replace the old 6.
+**Why**: Live runs (newest first, 3 posts per query) found 0 buyers in 47 posts. LinkedIn matches quotes loosely, so newest-first returns noise. The test found about 7 genuine buyers per 160 posts with relevance sorting. The user approved the switch.
+**Impact**: Up to 800 posts a day (about 1.60 USD); repeats across overlapping windows cost Apify but no Claude. New settings: `SearchConfig.sortBy` and `lookbackHours`, `SearchParams.sortBy`, and `CycleScheduler`'s optional 5th argument `lookbackHours`. Env: `SEARCH_SORT`, `SEARCH_LOOKBACK_HOURS`.
+**Files Changed**: `src/leads/{searches,apify}.ts` + tests, `src/pipeline.ts` + test, `src/scheduler.ts` + test, `src/telegram/run.ts`, `knowledge-base/{search-cycle,changelog,decisions,active-context}.md`
+**Tests**: 132/132 pass (including the not-yet-wired `src/sending/` queue and API tests); `tsc --noEmit` clean. The search defaults test was changed deliberately to the new defaults. Added: a sort env override and rejection test, a lookback-window scheduler test, and a check that the actor input carries `sortBy`. Live: the restarted bot's first cycle fetched 100 posts (89 new, 41 filtered, 43 gated, 5 scored, 0 leads). The test's 30 Haiku-yes posts went through Opus: 1 lead was sent to Telegram (the iOS app).
+**Commit**: not committed yet
+
+- Also added that day (written, tested, not wired in): author profile links are stored (`posts.author_url`), and the `src/sending/` queue and local API for a future Chrome sending extension. The user asked to hold that build.
+
+## 2026-12-10 — Searches every 30 minutes; bot started
+**What**: The default search interval changed from 1 hour to 30 minutes. The bot was started on the user's go-ahead, on the free Apify plan.
+**Why**: The user asked for 30 minutes and said to run on the free plan until it runs out.
+**Impact**: Up to 864 posts a day from Apify (about 1.73 USD a day at the ceiling), so the free credit lasts about 3 days. The reserve check then pauses searches.
+**Files Changed**: `src/leads/searches.ts` + test, `knowledge-base/{search-cycle,changelog,active-context}.md`
+**Tests**: 112/112 pass; `tsc --noEmit` clean. The defaults test changed deliberately: the old "fits a 29 USD plan" assertion no longer holds at 30 minutes, which is the user's choice. A test for fractional hours was added.
+**Commit**: not committed yet
+
+## 2026-12-09 — harvestapi search, free filter and Haiku gate before Opus
+**What**: Replaced the monkey.d.scraping source with harvestapi. LinkedIn queries now use `NOT hiring`, and each run only fetches posts since the last run (exact time, 5-minute overlap). Posts then go through a free text filter and a Haiku 5.5 yes/no gate before the Opus score.
+**Why**: Live measurements showed the old source saw about 21 posts a week. The new one sees about 60 an hour, mostly noise, so cheap stages must run before Opus to stay inside the budget. The user approved the plan.
+**Impact**: `SearchConfig` is now `{ queries, maxPostsPerQuery, everyHours, apifyReserveUsd }`; markets and keywords are gone; the env names are `SEARCH_QUERIES` and `SEARCH_POSTS_PER_QUERY`. `structuredCall` takes an optional `model` and only sends refusal fallbacks for Opus and Sonnet. The cycle summary shows a filtering funnel. A post blocked by the cap before any verdict stays scorable. **The bot is stopped**: per the user, it starts on 2026-12-10 after 10:30 IST, when they ask.
+**Files Changed**: `src/leads/{apify,searches,prefilter}.ts` + tests, `src/claude/{gate}.ts` + test, `src/claude/structured-call.ts`, `src/pipeline.ts` + test, `src/scheduler.ts` + test, `src/telegram/run.ts`, `knowledge-base/{search-cycle,decisions,changelog,active-context}.md`
+**Tests**: 111/111 pass; `tsc --noEmit` clean. Rewritten for the new source: apify, searches, pipeline and scheduler tests. New: prefilter and gate tests, plus a pipeline test that the cap blocking Opus after the gate keeps the post scorable (it failed before the fix). Live checks without starting the bot: the free filter on 60 real posts dropped 29; one Haiku gate call worked with structured output and no fallbacks ($0.00012).
+**Commit**: not committed yet
+
+## 2026-12-09 — Wider search, Claude budget pacing, cap-blocked posts no longer lost
+**What**: Widened the search to 17 phrases (15 exact, 2 all-words) at 3 posts each. Added pacing so automatic Claude spend can't run more than $10 ahead of an even monthly pace. Fixed a bug where a post blocked by the spend cap stayed marked as seen and was never scored. Dropped night mode.
+**Why**: The first cycles found only 7 posts. Wider search means more Claude scoring, so pacing protects the $160 from being spent in the first week. The user agreed night mode means nothing without an automatic sender.
+**Impact**: More Apify and Claude use per cycle, bounded by the Apify reserve and by pacing. Cycle summaries can now say "Stopped early: Claude budget pacing". `LeadStore.forgetUnscoredPost` removes only a just-saved post with no lead.
+**Files Changed**: `src/leads/searches.ts` + test, `src/claude/pacing.ts` + test (new), `src/pipeline.ts` + test, `src/leads/store.ts`, `knowledge-base/{search-cycle,active-context,changelog}.md`
+**Tests**: 103/103 pass; `tsc --noEmit` clean. New: pacing math, a pipeline pause on pacing, and a regression test for the cap-blocked post (it fails without the fix: post "a" stayed marked as seen). The searches defaults test was updated for 3 posts per phrase. Live: the bot was restarted and a wider cycle forced on 2026-12-09.
+**Commit**: not committed yet
+
+## 2026-12-09 — Drafts in the sender's own voice (/profile); searches every hour
+**What**: `/profile <link>` reads a public LinkedIn profile and up to 50 own posts through Apify. Claude builds a voice profile from them, and every draft and rewrite is then written as that person. Searches now run every hour instead of every 8.
+**Why**: The user found Claude knew nothing about who sends the messages ("make it read my account completely"), and asked for hourly searches.
+**Impact**: The drafting system prompt now depends on the active voice; generic until `/profile` is run. New `sender_profiles` table. The revise prompt tag was renamed `<founder_instructions>` → `<sender_instructions>` (test updated deliberately). The `ApifyClient` run, wait and read flow is now shared by all scrapers. The search window is tighter for short intervals: the last run's day instead of the day before.
+**Files Changed**: `src/sender/{linkedin-account,store,refresh,fixtures}.ts` + tests, `src/claude/voice.ts` + test, `src/claude/{drafter,structured-call}.ts`, `src/leads/{apify,searches}.ts`, `src/scheduler.ts`, `src/app.ts`, `src/db.ts`, `src/telegram/{bot,run}.ts`, tests for searches, scheduler, drafter and bot, `knowledge-base/{sender-voice,search-cycle,README,changelog,active-context}.md`
+**Tests**: 100/100 pass; `tsc --noEmit` clean. The searches default test changed deliberately: it used to cap theoretical volume at 10k/month, which hourly can't meet by design; it now checks the defaults, and the Apify usage check is what keeps spend within the credit. Live: the bot restarted with hourly cycles. `/profile` hasn't run on a real account yet (waiting for the link).
+**Commit**: not committed yet
+
+## 2026-12-09 — Automatic LinkedIn search every 8 hours
+**What**: The bot searches LinkedIn through Apify every 8h (7 markets × 8 phrases), skips posts it has seen, scores new ones with Claude, and sends qualifying leads to Telegram with a summary. `/search` runs a cycle immediately.
+**Why**: This makes leads arrive without anyone asking for them.
+**Impact**: `npm run bot` now also runs searches, and spends Apify and Claude credit on its own. New `app_state` table; new `posts.search_region` column, added to existing databases automatically. The scorer prompt treats the search market as weak evidence, which gives it a new prompt version.
+**Files Changed**: `src/leads/{apify,searches}.ts` + tests, `src/pipeline.ts` + test, `src/scheduler.ts` + test, `src/db.ts` (+ `db.test.ts`), `src/leads/{post,store}.ts`, `src/claude/scorer.ts`, `src/telegram/{bot,run}.ts`, `src/telegram/bot.test.ts`, `src/test-helpers.ts` (fake Claude can return a sequence), `knowledge-base/{search-cycle,README,changelog,active-context}.md`
+**Tests**: Added 24 tests. `npm test` 83/83 pass; `tsc --noEmit` clean. Live: the bot was restarted with the scheduler, and its first real cycle started on 2026-12-09.
+**Commit**: not committed yet
+
 ## 2026-12-09 — Telegram review bot with approve, don't respond and edit
 **What**: Leads arrive in Telegram as cards with ✅ Approve, 🚫 Don't respond and ✏️ Edit. On Edit, the user types changes and Claude rewrites the draft, then a new card arrives for approval.
 **Why**: The user wants to review and steer drafts from their phone, and every decision becomes training and evaluation data.
 **Impact**: New tables `posts`, `leads`, `drafts` and `lead_events`, created automatically. New `npm run bot`. `reviseDraft` adds a `revise` purpose to the dataset.
 **Files Changed**: `src/telegram/{api,card,bot,run}.ts` + tests, `src/leads/{store,fixtures}.ts` + `store.test.ts`, `src/app.ts`, `src/config.ts` (`loadTelegramConfig`) + test, `src/claude/drafter.ts` (`reviseDraft`) + test, `src/db.ts`, `package.json`, `knowledge-base/{telegram,README,active-context,changelog}.md`
 **Tests**: Added 23 tests (bot flows, cards, store, Telegram config, revise). `npm test` 59/59 pass; `tsc --noEmit` clean. Manual live check: a real post was drafted by Claude (~$0.03) and its card sent to the owner's Telegram, with the bot running locally.
-**Commit**: not committed yet
+**Commit**: `efe282b`
 
 - Moved shared test samples to `src/leads/fixtures.ts`. Importing them from a test file had made Vitest run that file's tests twice.
 

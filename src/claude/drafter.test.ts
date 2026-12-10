@@ -48,7 +48,7 @@ describe("reviseDraft", () => {
     const params = parse.mock.calls[0]![0];
     const content: string = params.messages[0].content;
     expect(content).toContain("<comment>old comment</comment>");
-    expect(content).toContain("<founder_instructions>drop the time-zone line</founder_instructions>");
+    expect(content).toContain("<sender_instructions>drop the time-zone line</sender_instructions>");
     expect(content).toContain(`<post_text>\n${post.text}\n</post_text>`);
   });
 });

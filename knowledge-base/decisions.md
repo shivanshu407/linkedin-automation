@@ -93,3 +93,19 @@
 **Decision**: Log every call in full (system prompt by version, input, structured output, model, effort, tokens, cost) in SQLite, keyed by post id so it can be joined later to the user's decisions and to reply outcomes. Export it to JSONL. Evaluating a cheaper model against this data is the primary use; fine-tuning stays optional.
 **Alternatives Considered**: Logging only outputs. Rejected: without the exact prompt and input, a cheaper model can't be compared fairly. Sending logs to a third-party observability tool. Rejected: another account and service for no gain at this scale.
 **Consequences**: The database grows by a few KB per call, which is fine for years at this volume. It now holds irreplaceable data, so backups matter (see `dataset.md`).
+
+## Decision: harvestapi search, then a free filter and a Haiku gate before Opus
+**Date**: 2026-12-09
+**Status**: Accepted (the user said "Yes, go ahead")
+**Context**: Live tests showed monkey.d.scraping saw about 21 posts a week, far too few. harvestapi sees LinkedIn's full search (60 posts an hour) but mostly noise. Scoring everything with Opus would cost about $200+/month, over the $160 cap.
+**Decision**: Switch the source to `harvestapi~linkedin-post-search` with LinkedIn Boolean queries (`NOT hiring`) and an exact `postedLimitDate`, so nothing is paid for twice. Then a free text filter, then a Haiku 5.5 yes/no gate (about $0.0001 a post), then Opus 5.5 only for "yes" posts. The user approved using Haiku for the gate and upgrading Apify to about $29/month.
+**Alternatives Considered**: Keeping monkey.d.scraping (too little volume). Sending everything to Opus (over budget). Using only the free filter (too loose on its own; it can't judge intent).
+**Consequences**: A second model is in the dataset (purpose `gate`), which can also be evaluated later. Apify needs the paid plan: the free $5 lasts about 5 days at hourly runs.
+
+## Decision: Relevance-sorted 24-hour searches every 3 hours
+**Date**: 2026-12-10
+**Status**: Accepted (the user said "Yes, switch it")
+**Context**: Newest-first searches every 30 minutes found no buyers. LinkedIn matches quoted phrases loosely, so the newest results are mostly noise. A measured test showed relevance sorting surfaces genuine buyer posts (see `search-cycle.md`, "Query test").
+**Decision**: Sort by relevance, over the last 24 hours, every 3 hours, 20 posts per query, using the 5 best-performing query styles.
+**Alternatives Considered**: Newest first with more posts per run (pays for more noise). Weekly windows (leads too stale to reply to). Google search of LinkedIn posts (returned no posts). The founder-author filter (skewed to Indian, equity-only posts).
+**Consequences**: About the same Apify cost as before. Leads arrive up to 3 hours late, plus LinkedIn's own delay. Repeats in overlapping windows are paid for in Apify, not Claude.
