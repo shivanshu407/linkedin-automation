@@ -45,18 +45,20 @@ function sort(raw: string | undefined): SearchSort {
 }
 
 /**
- * Every 3 hours, the last 24 hours, sorted by relevance, 20 posts per query (the user's choice on
- * 2026-12-10, after the measured test). Ceiling: 5 queries x 20 posts x 8 runs = 800 posts a day, about
- * $1.60/day at $0.002 a post. Overlapping windows return repeats; they cost Apify but are skipped before
- * any Claude call. Lists in env are separated by "|".
+ * Every 30 minutes, sorted by relevance, top 100 posts per query from the posts published since the
+ * previous run (a 30-minute lookback plus the scheduler's 5-minute overlap), so each post is paid for about
+ * once. The user chose coverage over Apify cost on 2026-12-10 ("don't worry about apify credits at all",
+ * "take top 100"). Ceiling: 5 x 100 x 48 = 24,000 posts a day (about $48/day at $0.002 a post), though a
+ * 35-minute window usually holds fewer. Claude spend stays paced under the $160 cap. The Apify reserve
+ * check stops searches cleanly when the plan's credit runs out. Lists in env are separated by "|".
  */
 export function loadSearchConfig(env: NodeJS.ProcessEnv = process.env): SearchConfig {
   return {
     queries: list(env.SEARCH_QUERIES, DEFAULT_QUERIES),
-    maxPostsPerQuery: Math.round(positive(env.SEARCH_POSTS_PER_QUERY, 20, "SEARCH_POSTS_PER_QUERY")),
-    everyHours: positive(env.SEARCH_EVERY_HOURS, 3, "SEARCH_EVERY_HOURS"),
+    maxPostsPerQuery: Math.round(positive(env.SEARCH_POSTS_PER_QUERY, 100, "SEARCH_POSTS_PER_QUERY")),
+    everyHours: positive(env.SEARCH_EVERY_HOURS, 0.5, "SEARCH_EVERY_HOURS"),
     sortBy: sort(env.SEARCH_SORT?.trim()),
-    lookbackHours: positive(env.SEARCH_LOOKBACK_HOURS, 24, "SEARCH_LOOKBACK_HOURS"),
+    lookbackHours: positive(env.SEARCH_LOOKBACK_HOURS, 0.5, "SEARCH_LOOKBACK_HOURS"),
     apifyReserveUsd: positive(env.APIFY_RESERVE_USD, 0.25, "APIFY_RESERVE_USD"),
   };
 }

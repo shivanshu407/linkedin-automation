@@ -1,9 +1,9 @@
 # Search cycle: Apify → free filter → Haiku gate → Opus → Telegram
 
 ## What it does
-Every 3 hours (the user's choice on 2026-12-10, after the query test below; before that it ran every 30 minutes, and hourly before that), the bot runs one cycle:
+Every 30 minutes (the user's choice, restated on 2026-12-10: "every 30 min"; it briefly ran every 3 hours after the query test), the bot runs one cycle:
 1. Asks Apify how much of this month's credit is used. If usage is within $0.25 of the plan limit, it skips the cycle.
-2. Runs one harvestapi LinkedIn post search over all queries, **sorted by relevance**, covering the last 24 hours (`lookbackHours`). If the last run was longer ago, it reaches back to 5 minutes before that run instead.
+2. Runs one harvestapi LinkedIn post search over all queries, **sorted by relevance**, top **100 per query**, covering posts since 5 minutes before the last run started (`lookbackHours` 0.5 is the minimum window). Each post is paid for about once.
 3. Drops posts already seen, whether in an earlier cycle (`posts` table) or earlier in this batch.
 4. **Free filter** (`src/leads/prefilter.ts`) drops job ads, people looking for work, posts by recruiters (judged by headline) and posts with no sign anyone wants to buy anything. These are saved as seen, at no cost.
 5. **Claude budget pacing** check (see below).
@@ -26,7 +26,8 @@ Every 3 hours (the user's choice on 2026-12-10, after the query test below; befo
 - `src/telegram/run.ts`: one process that polls Telegram and checks once a minute whether a cycle is due.
 
 ## Budget sizing (defaults)
-- **Apify:** at most 5 queries × 20 posts = 100 posts a run, × 8 runs = 800 posts a day, about 1.60 USD a day. Overlapping 24-hour windows return repeats: they cost Apify but are skipped before any Claude call. The user is on the **free 5 USD plan** (0.93 USD used by 2026-12-10 08:40 UTC) and will buy a plan when it runs out; the reserve check stops searches cleanly before that.
+- **Apify:** the user said on 2026-12-10 "don't worry about apify credits at all" and "take top 100". The ceiling is 5 × 100 × 48 = 24,000 posts a day (about 48 USD), though 35-minute windows usually hold far fewer. Plan limit at the time: 10 USD. The reserve check stops searches cleanly when credit runs out, and Telegram says so.
+- **Claude:** more posts reach the Haiku gate (about 0.0001 USD each). Pacing still keeps automatic Claude spend inside the 160 USD cap.
 - **Claude:** the Haiku gate costs about $0.0001 a post, so about $3 a month at full volume. Opus scoring (about $0.005 each) and drafting only run on gate "yes" posts. Pacing caps automatic spending at an even share of $160 plus $10.
 
 ## Claude budget pacing

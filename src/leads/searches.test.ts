@@ -2,11 +2,9 @@ import { describe, expect, it } from "vitest";
 import { DEFAULT_QUERIES, loadSearchConfig } from "./searches.js";
 
 describe("loadSearchConfig", () => {
-  it("defaults to every 3 hours over the last day, by relevance, 20 posts a query (about $1.60 a day at most)", () => {
+  it("defaults to every 30 minutes, by relevance, top 100 per query since the last run", () => {
     const c = loadSearchConfig({});
-    expect(c).toEqual({ queries: DEFAULT_QUERIES, maxPostsPerQuery: 20, everyHours: 3, apifyReserveUsd: 0.25, sortBy: "relevance", lookbackHours: 24 });
-    const maxPostsPerDay = c.queries.length * c.maxPostsPerQuery * (24 / c.everyHours);
-    expect(maxPostsPerDay * 0.002).toBeCloseTo(1.6, 3);
+    expect(c).toEqual({ queries: DEFAULT_QUERIES, maxPostsPerQuery: 100, everyHours: 0.5, apifyReserveUsd: 0.25, sortBy: "relevance", lookbackHours: 0.5 });
   });
 
   it("can switch back to newest-first from env, and rejects unknown sorts", () => {

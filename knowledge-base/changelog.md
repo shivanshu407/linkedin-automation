@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-12-10 — Searches every 30 minutes, top 100 per query
+**What**: Searches run every 30 minutes, sorted by relevance, taking the top 100 posts per query from posts since the last run (5-minute overlap). Before this: every 3 hours, 24-hour window, 20 per query.
+**Why**: The user asked for 30-minute searches, then said not to limit by Apify cost and to take the top 100.
+**Impact**: Much higher Apify use; credit can run out quickly, and searches then pause with a Telegram notice. More Haiku gate calls; Claude stays paced under 160 USD. Defaults: `SEARCH_EVERY_HOURS` 0.5, `SEARCH_POSTS_PER_QUERY` 100, `SEARCH_LOOKBACK_HOURS` 0.5.
+**Files Changed**: `src/leads/searches.ts` + test, `knowledge-base/{search-cycle,changelog}.md`
+**Tests**: 176/176 pass; `tsc --noEmit` clean. The defaults test was changed deliberately to the user's new settings. Live: one 30-minute cycle at 5 per query found 25 posts, 1 scored, 0 leads. Then the bot restarted at 100 per query, re-covering the window from 08:31 UTC.
+**Commit**: not committed yet
+
 ## 2026-12-10 — First live sends; fix false "unconfirmed" comment check
 **What**: The first 4 real comments went out: Blake Wisz, Meet Malhi and GROWTHS LABS were confirmed. Project Wire was reported UNCONFIRMED but was live, so the comment check is fixed (ISSUE-002).
 **Why**: The check missed comment text nested inside other elements.
