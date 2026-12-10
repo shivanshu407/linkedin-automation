@@ -15,7 +15,7 @@ Nothing is sent without the user's Approve. There is no stealth or anti-detectio
 - **Bot side**
   - `src/sending/queue.ts` (`SendQueue`, table `send_jobs`):
     - daily caps per kind (in any rolling 24 hours: 15 comments, 10 connection requests);
-    - at least 4 minutes between actions, and only one action at a time;
+    - only one action at a time, with no forced gap (`minGapMinutes: 0`, the user's choice on 2026-12-10, because volume is low; configurable);
     - the connection request waits for its comment and is cancelled if the comment fails;
     - stale claims (10 minutes) are retried once;
     - pause/resume (`app_state.sending_paused`), `requeue` (after a dry run), `cancelLead`.
@@ -33,7 +33,7 @@ Nothing is sent without the user's Approve. There is no stealth or anti-detectio
 - **Extension** (`extension/`, Manifest V3, plain JavaScript, no build step):
   - `manifest.json`: permissions `alarms`, `storage`, `scripting`, `tabs`; host access to `www.linkedin.com` and `127.0.0.1:47615`.
   - `background.js`: a one-minute alarm calls `runner.tick()`; the popup can ask for "Check now".
-  - `runner.js`: fetches the next job, opens the target in an **inactive tab**, injects `actions.js`, runs it, reports, and always closes the tab. Redirects to sign-in or checkpoint pages are reported as `CHECKPOINT` without touching the page.
+  - `runner.js`: each poll performs every due action back to back (at most 10; it stops after a failure so the bot can react). For each one it fetches the next job, opens the target in an **inactive tab**, injects `actions.js`, runs it, reports, and always closes the tab. Redirects to sign-in or checkpoint pages are reported as `CHECKPOINT` without touching the page.
   - `actions.js`: the page script, `globalThis.liActions.run(job, { dryRun })`.
   - `popup.html` / `popup.js`: sending on/off, dry run on/off, status and last result, and connection settings.
 

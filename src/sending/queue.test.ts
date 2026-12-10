@@ -51,8 +51,16 @@ describe("SendQueue", () => {
     expect(queue.claimNext()!.kind).toBe("connect");
   });
 
-  it("keeps at least the minimum gap between any two actions", () => {
-    const { queue, approvedLead, advance } = setup();
+  it("sends approved actions back to back by default, one at a time", () => {
+    const { queue, approvedLead } = setup();
+    queue.enqueueLead(approvedLead("https://www.linkedin.com/company/a/"));
+    queue.enqueueLead(approvedLead("https://www.linkedin.com/company/b/"));
+    queue.finish(queue.claimNext()!.id, true);
+    expect(queue.claimNext()!.text).toBe("comment 2");
+  });
+
+  it("keeps a minimum gap between any two actions when one is configured", () => {
+    const { queue, approvedLead, advance } = setup({ ...DEFAULT_LIMITS, minGapMinutes: 4 });
     queue.enqueueLead(approvedLead("https://www.linkedin.com/company/a/"));
     queue.enqueueLead(approvedLead("https://www.linkedin.com/company/b/"));
     queue.finish(queue.claimNext()!.id, true);

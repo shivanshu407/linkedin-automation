@@ -31,7 +31,9 @@ export interface SendLimits {
 
 export const DEFAULT_LIMITS: SendLimits = {
   perDay: { comment: 15, connect: 10, dm: 15 },
-  minGapMinutes: 4,
+  // No forced gap (the user's choice, 2026-12-10: volume is low, so approved actions go out together).
+  // The daily caps and one-at-a-time still apply.
+  minGapMinutes: 0,
   connectDelayMinutes: 5,
   claimTimeoutMinutes: 10,
   maxAttempts: 2,

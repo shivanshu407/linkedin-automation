@@ -3,6 +3,9 @@
 
 export const DEFAULTS = { apiUrl: "http://127.0.0.1:47615", token: "", enabled: true, dryRun: true };
 
+/** Safety stop for one poll; the bot's daily caps are the real limit. */
+const MAX_PER_TICK = 10;
+
 const SIGN_IN_PATH = /linkedin\.com\/(login|checkpoint|authwall|uas\/login)/;
 
 export function createRunner({ chrome, fetchImpl = (...a) => fetch(...a), now = () => Date.now(), loadDefaults = async () => ({}), pause = (ms) => new Promise((r) => setTimeout(r, ms)) }) {
@@ -57,11 +60,29 @@ export function createRunner({ chrome, fetchImpl = (...a) => fetch(...a), now = 
     }
   }
 
-  /** One poll. Returns what happened: off | no-token | offline | unauthorised | idle | done | failed | busy. */
+  /**
+   * One poll: performs every action that is due, one after another (the bot decides what is due).
+   * Returns the last job's outcome (done | failed), or why nothing ran: off | no-token | offline | unauthorised | idle | busy.
+   */
   async function tick() {
     if (busy) return "busy";
     busy = true;
     try {
+      let last;
+      for (let i = 0; i < MAX_PER_TICK; i++) {
+        const outcome = await step();
+        if (outcome !== "done" && outcome !== "failed") return last ?? outcome;
+        last = outcome;
+        if (outcome === "failed") return last; // let the bot react (e.g. pause) before the next action
+      }
+      return last;
+    } finally {
+      busy = false;
+    }
+  }
+
+  async function step() {
+    {
       const s = await settings();
       if (!s.enabled) return (await setStatus({ state: "Turned off" }), "off");
       if (!s.token) return (await setStatus({ state: "No token set" }), "no-token");
@@ -82,8 +103,6 @@ export function createRunner({ chrome, fetchImpl = (...a) => fetch(...a), now = 
       await call(s, `/v1/jobs/${job.id}/result`, { method: "POST", body: JSON.stringify(report) }).catch(() => {});
       await setStatus({ state: "Waiting", lastJob: { kind: job.kind, ...report, at: now() } });
       return result.ok ? "done" : "failed";
-    } finally {
-      busy = false;
     }
   }
 

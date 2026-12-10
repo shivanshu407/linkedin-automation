@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-12-10 — Approved actions go out together
+**What**: Removed the 4-minute gap between LinkedIn actions (`minGapMinutes` is now 0). The extension performs every due action in one poll instead of one per minute.
+**Why**: The user: volume is low, so send them together, within about a minute.
+**Impact**: Approving several leads posts their comments back to back (each takes about 10–20 seconds of page work). The daily caps and one-at-a-time still apply. The 5-minute delay before a connection request is unchanged. The user must click reload on the extension in `chrome://extensions` to load the new `runner.js`.
+**Files Changed**: `src/sending/queue.ts` + test, `extension/runner.js`, `src/extension/runner.test.js`, `knowledge-base/{chrome-sender,changelog}.md`
+**Tests**: 175/175 pass; `tsc --noEmit` clean. The spacing test was changed deliberately: it now sets a 4-minute gap explicitly, and a new test checks that the default allows back-to-back sends. Runner: all due actions in one poll; stops after a failure. Bot restarted.
+**Commit**: not committed yet
+
 ## 2026-12-10 — Drafts sound like an established company and cite real work
 **What**:
 - The drafting prompt now states Acceleret is an established company, 5 years in business with a lot of shipped work.

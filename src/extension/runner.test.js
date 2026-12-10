@@ -41,7 +41,7 @@ describe("extension runner", () => {
 
   it("performs a due action in a background tab, reports the result, and closes the tab", async () => {
     const { chrome, calls } = fakeChrome();
-    const fetchImpl = vi.fn().mockResolvedValueOnce(response(200, { job })).mockResolvedValueOnce(response(200, {}));
+    const fetchImpl = vi.fn().mockResolvedValueOnce(response(200, { job })).mockResolvedValueOnce(response(200, {})).mockResolvedValue(response(204));
     await expect(createRunner({ chrome, fetchImpl }).tick()).resolves.toBe("done");
     expect(calls).toEqual([
       ["create", { url: job.targetUrl, active: false }],
@@ -56,7 +56,7 @@ describe("extension runner", () => {
 
   it("marks a successful dry run as a dry run, so the bot doesn't count it as sent", async () => {
     const { chrome, calls } = fakeChrome({ storage: { dryRun: true }, result: { ok: true, detail: "found it" } });
-    const fetchImpl = vi.fn().mockResolvedValueOnce(response(200, { job })).mockResolvedValueOnce(response(200, {}));
+    const fetchImpl = vi.fn().mockResolvedValueOnce(response(200, { job })).mockResolvedValueOnce(response(200, {})).mockResolvedValue(response(204));
     await createRunner({ chrome, fetchImpl }).tick();
     expect(calls[2]).toEqual(["run", [{ kind: "comment", text: "hello" }, true]]);
     expect(JSON.parse(fetchImpl.mock.calls[1][1].body)).toMatchObject({ ok: true, dryRun: true });
@@ -68,6 +68,27 @@ describe("extension runner", () => {
     await expect(createRunner({ chrome, fetchImpl }).tick()).resolves.toBe("failed");
     expect(calls.map((c) => c[0])).toEqual(["create", "remove"]);
     expect(JSON.parse(fetchImpl.mock.calls[1][1].body).error).toMatch(/^CHECKPOINT/);
+  });
+
+  it("performs every due action in one poll, back to back", async () => {
+    const { chrome, calls } = fakeChrome();
+    const job2 = { ...job, id: 4, targetUrl: "https://www.linkedin.com/posts/y" };
+    const fetchImpl = vi
+      .fn()
+      .mockResolvedValueOnce(response(200, { job }))
+      .mockResolvedValueOnce(response(200, {}))
+      .mockResolvedValueOnce(response(200, { job: job2 }))
+      .mockResolvedValueOnce(response(200, {}))
+      .mockResolvedValue(response(204));
+    await expect(createRunner({ chrome, fetchImpl }).tick()).resolves.toBe("done");
+    expect(calls.filter((c) => c[0] === "create").map((c) => c[1].url)).toEqual([job.targetUrl, job2.targetUrl]);
+  });
+
+  it("stops after a failure so the bot can react before the next action", async () => {
+    const { chrome } = fakeChrome({ result: { ok: false, error: "NO_SUBMIT: x" } });
+    const fetchImpl = vi.fn().mockResolvedValueOnce(response(200, { job })).mockResolvedValue(response(200, {}));
+    await expect(createRunner({ chrome, fetchImpl }).tick()).resolves.toBe("failed");
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
   });
 
   it("stays quiet when turned off, and says so when the bot isn't running", async () => {
