@@ -1,5 +1,40 @@
 # Changelog
 
+## 2026-12-10 — Connect under "More" (ISSUE-004)
+**What**: Connection requests on creator profiles: exact-person matching (never sidebar suggestions), a full mouse press on the menu item, wider invitation-window detection, and confirmation via notice or Pending under More. A new `NO_DIALOG` error is reported when nothing opens.
+**Why**: Sana Altaf's retry reported UNCONFIRMED and nothing was sent; reading her live profile showed the cause.
+**Impact**: The user must reload the extension. Sending is paused until then (`/resume` after reloading).
+**Files Changed**: `extension/actions.js`, `src/extension/actions.test.js`, `knowledge-base/{known-issues,changelog}.md`
+**Tests**: 198/198 pass; `tsc --noEmit` clean. 3 new tests modelled on her real page all fail on the previous version.
+**Commit**: not committed yet
+
+## 2026-12-10 — Automatic DM after acceptance; fix connection-request dialog
+**What**: Approving a lead with a personal profile now also queues the DM. The extension checks the user's connections list (first after about 2 hours, then every 3 hours) and sends the DM once they accept, then verifies it. It gives up after 14 days with a Telegram note. Also fixed ISSUE-003 (hidden dialogs caused NO_SEND) and treats an existing 1st-degree connection as done.
+**Why**: The user asked to automate the DM after acceptance. The NO_SEND failure was reported by the user from Telegram.
+**Impact**:
+- New `dm` jobs and new limits `dmFirstCheckHours`, `dmRecheckHours`, `dmMaxWaitDays`.
+- New methods `defer()` and `limitsInfo()`; summary field `waitingForAccept`.
+- Results can carry `waiting`. Dependents are cancelled recursively.
+- The extension gets three new page actions (`connected`, `dm_prepare`, `dm`) and `tabs.update` navigation.
+- Telegram wording on Approve and in `/queue` changed.
+- The user must reload the extension.
+
+**Files Changed**: `extension/{actions,runner,popup}.js`, `src/sending/{queue,api}.ts` + tests, `src/telegram/bot.ts` + test, `src/extension/{actions,runner}.test.js`, `knowledge-base/{chrome-sender,known-issues,changelog,active-context}.md`
+**Tests**: 195/195 pass; `tsc --noEmit` clean. Updated deliberately:
+- queue: the enqueue list now includes `dm`; cancel counts; summary;
+- bot: Approve text and `/queue` text;
+- runner: the report includes `waiting`.
+
+New tests:
+- page script: hidden-dialog regression (fails on the old code), late dialog buttons, already 1st degree, connections match, `dm_prepare` 1st vs 2nd, DM send, dry run, no double send, UNCONFIRMED;
+- runner: three-step DM, waiting continues, refuses non-LinkedIn compose links;
+- queue: DM timing, defer, 14-day expiry, cascade;
+- API: quiet defer;
+- bot: NOT_ACCEPTED and DM failure.
+
+Live: the connections, profile and compose pages were read read-only in the user's Chrome; Sana Altaf's connection request and DM were re-queued; bot restarted.
+**Commit**: not committed yet
+
 ## 2026-12-10 — Searches every 30 minutes, top 100 per query
 **What**: Searches run every 30 minutes, sorted by relevance, taking the top 100 posts per query from posts since the last run (5-minute overlap). Before this: every 3 hours, 24-hour window, 20 per query.
 **Why**: The user asked for 30-minute searches, then said not to limit by Apify cost and to take the top 100.

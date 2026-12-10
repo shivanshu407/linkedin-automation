@@ -1,7 +1,7 @@
 ## Current Status
 **Last Updated**: 2026-12-10
 **Last Agent Session**: Switched the search to harvestapi, with a free filter and a Haiku gate before Opus. Before that: the Telegram bot, the hourly cycle, `/profile` voice, Claude pacing. **The bot was STARTED on 2026-12-10** at the user's request, on the free Apify plan. Since 08:36 UTC it searches every 3 hours by relevance over the last 24 hours (see `search-cycle.md`, "Query test"). It runs on the user's laptop from this session, so it stops if the laptop or the session closes.
-**Test Suite Status**: pass. `npm test`: 172/172 across 27 files; `npm run typecheck`: clean.
+**Test Suite Status**: pass. `npm test`: 198/198 across 27 files; `npm run typecheck`: clean.
 
 ## In Progress
 - [x] Telegram bot: lead cards with Approve / Don't respond / Edit and the Claude rewrite loop (see `telegram.md`)
@@ -12,7 +12,8 @@
 - [x] Loosened `qualifies()` (2026-12-10): rejects only India; unknown location passes; fit 6 or more, or fit 8 or more for poster type "other". Watch whether unknown-location leads turn out to be Indian too often.
 - [x] Chrome sender extension built and wired in (2026-12-10; see `chrome-sender.md`). The bot runs with the sender API on.
 - [ ] **The user installs the extension** (Load unpacked `extension/`), then does a dry run on the next approved lead. After that: dry run off and `/resume`. Watch the first real sends.
-- [ ] Later: automate the DM once a connection is accepted, and read replies for the rating engine (same extension).
+- [x] Automatic DM after acceptance (2026-12-10; see `chrome-sender.md`).
+- [ ] Later: read replies from the LinkedIn inbox for the rating engine (same extension).
 - [ ] Move the bot off the laptop (GCP) so it runs when the laptop is off.
 - [ ] Reply-based rating engine (see `decisions.md`): log outcomes, check drafts for AI-sounding text, and feed the best and worst past messages back into the drafter
 - [ ] Nightly database backup sent to the user's Telegram (the dataset lives in the SQLite file)

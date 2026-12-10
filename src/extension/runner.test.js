@@ -1,9 +1,12 @@
 import { describe, expect, it, vi } from "vitest";
 import { createRunner } from "../../extension/runner.js";
 
+const job = { id: 3, kind: "comment", targetUrl: "https://www.linkedin.com/posts/x", text: "hello" };
+
 function fakeChrome({ tabUrl = "https://www.linkedin.com/posts/x", result = { ok: true, detail: "comment is showing on the post" }, storage = {} } = {}) {
   const store = { token: "tok", dryRun: false, ...storage };
   const calls = [];
+  let current = tabUrl;
   const chrome = {
     storage: {
       local: {
@@ -12,14 +15,15 @@ function fakeChrome({ tabUrl = "https://www.linkedin.com/posts/x", result = { ok
       },
     },
     tabs: {
-      create: async (o) => (calls.push(["create", o]), { id: 7 }),
-      get: async () => ({ id: 7, status: "complete", url: tabUrl }),
+      create: async (o) => (calls.push(["create", o]), (current = o.url === job.targetUrl ? tabUrl : o.url), { id: 7 }),
+      get: async () => ({ id: 7, status: "complete", url: current }),
+      update: async (_id, o) => void (calls.push(["go", o.url]), (current = o.url)),
       remove: async (id) => void calls.push(["remove", id]),
     },
     scripting: {
       executeScript: async (o) => {
         calls.push(o.files ? ["inject", o.files] : ["run", o.args]);
-        return o.files ? [] : [{ result }];
+        return o.files ? [] : [{ result: typeof result === "function" ? result(o.args[0]) : result }];
       },
     },
   };
@@ -27,7 +31,6 @@ function fakeChrome({ tabUrl = "https://www.linkedin.com/posts/x", result = { ok
 }
 
 const response = (status, body, headers = {}) => new Response(body === undefined ? null : JSON.stringify(body), { status, headers });
-const job = { id: 3, kind: "comment", targetUrl: "https://www.linkedin.com/posts/x", text: "hello" };
 
 describe("extension runner", () => {
   it("does nothing but record the reason when no action is due", async () => {
@@ -51,7 +54,7 @@ describe("extension runner", () => {
     ]);
     const [url, init] = fetchImpl.mock.calls[1];
     expect(url).toBe("http://127.0.0.1:47615/v1/jobs/3/result");
-    expect(JSON.parse(init.body)).toEqual({ ok: true, detail: "comment is showing on the post", dryRun: false });
+    expect(JSON.parse(init.body)).toEqual({ ok: true, detail: "comment is showing on the post", dryRun: false, waiting: false });
   });
 
   it("marks a successful dry run as a dry run, so the bot doesn't count it as sent", async () => {
@@ -107,5 +110,53 @@ describe("extension runner", () => {
     const { chrome } = fakeChrome({ storage: { token: undefined, dryRun: undefined } });
     const s = await createRunner({ chrome, loadDefaults: async () => ({ token: "from-file" }) }).settings();
     expect(s).toMatchObject({ token: "from-file", dryRun: true, enabled: true });
+  });
+
+  it("sends a DM in three steps once they've accepted: connections list, profile, compose page", async () => {
+    const dmJob = { id: 9, kind: "dm", targetUrl: "https://www.linkedin.com/in/dee/", text: "Hi Dee" };
+    const compose = "https://www.linkedin.com/messaging/compose/?recipient=abc";
+    const { chrome, calls } = fakeChrome({
+      result: (p) =>
+        p.kind === "connected" ? { ok: true, connected: true } : p.kind === "dm_prepare" ? { ok: true, composeUrl: compose } : { ok: true, detail: "message is in the conversation" },
+    });
+    const fetchImpl = vi.fn().mockResolvedValueOnce(response(200, { job: dmJob })).mockResolvedValueOnce(response(200, {})).mockResolvedValue(response(204));
+    await expect(createRunner({ chrome, fetchImpl, pause: async () => {} }).tick()).resolves.toBe("done");
+    expect(calls.filter((c) => c[0] === "create" || c[0] === "go")).toEqual([
+      ["create", { url: "https://www.linkedin.com/mynetwork/invite-connect/connections/", active: false }],
+      ["go", "https://www.linkedin.com/in/dee/"],
+      ["go", compose],
+    ]);
+    expect(calls.filter((c) => c[0] === "run").map((c) => c[1][0])).toEqual([
+      { kind: "connected", slug: "dee" },
+      { kind: "dm_prepare" },
+      { kind: "dm", text: "Hi Dee" },
+    ]);
+    expect(calls.at(-1)).toEqual(["remove", 7]);
+  });
+
+  it("reports a DM as waiting, without opening their profile, until they accept, then carries on", async () => {
+    const dmJob = { id: 9, kind: "dm", targetUrl: "https://www.linkedin.com/in/dee/", text: "Hi Dee" };
+    const { chrome, calls } = fakeChrome({ result: (p) => (p.kind === "connected" ? { ok: true, connected: false } : { ok: true, detail: "x" }) });
+    const fetchImpl = vi
+      .fn()
+      .mockResolvedValueOnce(response(200, { job: dmJob }))
+      .mockResolvedValueOnce(response(200, {}))
+      .mockResolvedValueOnce(response(200, { job }))
+      .mockResolvedValueOnce(response(200, {}))
+      .mockResolvedValue(response(204));
+    await expect(createRunner({ chrome, fetchImpl, pause: async () => {} }).tick()).resolves.toBe("done");
+    expect(JSON.parse(fetchImpl.mock.calls[1][1].body)).toMatchObject({ ok: false, waiting: true, error: "NOT_CONNECTED: they haven't accepted yet" });
+    expect(calls.some((c) => c[0] === "go")).toBe(false);
+    expect(calls.filter((c) => c[0] === "create").map((c) => c[1].url)).toContain(job.targetUrl);
+  });
+
+  it("refuses to follow a Message link that isn't LinkedIn's compose page", async () => {
+    const dmJob = { id: 9, kind: "dm", targetUrl: "https://www.linkedin.com/in/dee/", text: "Hi Dee" };
+    const { chrome } = fakeChrome({
+      result: (p) => (p.kind === "connected" ? { ok: true, connected: true } : { ok: true, composeUrl: "https://evil.example/compose" }),
+    });
+    const fetchImpl = vi.fn().mockResolvedValueOnce(response(200, { job: dmJob })).mockResolvedValue(response(200, {}));
+    await createRunner({ chrome, fetchImpl, pause: async () => {} }).tick();
+    expect(JSON.parse(fetchImpl.mock.calls[1][1].body).error).toMatch(/^BAD_TARGET/);
   });
 });

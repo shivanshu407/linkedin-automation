@@ -200,16 +200,38 @@ describe("LeadBot with the Chrome sender", () => {
     return { bot, store, tg, queue, leadId };
   }
 
-  it("on approve, queues the comment and connection request and sends the DM to keep for later", async () => {
+  it("on approve, queues the comment, connection request and automatic DM, and shows the DM text", async () => {
     const { bot, tg, queue, leadId, store } = setupSending();
     await bot.sendLead(leadId);
     await bot.handleUpdate(tap(`a:${leadId}`));
-    expect(queue.jobsForLead(leadId).map((j) => j.kind)).toEqual(["comment", "connect"]);
-    expect(tg.edited[0]!.text).toContain("Your Chrome will post the comment, then a connection request.");
+    expect(queue.jobsForLead(leadId).map((j) => j.kind)).toEqual(["comment", "connect", "dm"]);
+    expect(tg.edited[0]!.text).toContain("Your Chrome will post the comment, then a connection request, then the DM once they accept.");
     const texts = tg.sent.map((m) => m.text);
+    expect(texts).toContain(`✉️ This DM goes to ${samplePost.authorName} automatically once they accept 👇`);
     expect(texts).toContain("first dm");
     expect(texts).not.toContain("first comment");
     expect(store.events(leadId).map((e) => e.action)).toContain("queued");
+  });
+
+  it("says when a DM is dropped because they never accepted", async () => {
+    const { bot, tg, queue, store, leadId } = setupSending();
+    queue.enqueueLead(store.getLead(leadId)!);
+    const dm = queue.jobsForLead(leadId).find((j) => j.kind === "dm")!;
+    const job = queue.finish(dm.id, false, "NOT_ACCEPTED: no acceptance within 14 days")!;
+    await bot.sendResult(job, { dryRun: false });
+    expect(tg.sent.at(-1)!.text).toBe(`⌛ ${samplePost.authorName} hasn't accepted your connection request in 14 days, so the DM won't be sent.`);
+  });
+
+  it("on a failed DM, gives the text to send by hand", async () => {
+    const { bot, tg, queue, store, leadId } = setupSending();
+    queue.enqueueLead(store.getLead(leadId)!);
+    const dm = queue.jobsForLead(leadId).find((j) => j.kind === "dm")!;
+    const job = queue.finish(dm.id, false, "NO_MESSAGE_BOX: x")!;
+    await bot.sendResult(job, { dryRun: false });
+    const [warn, text] = tg.sent.slice(-2);
+    expect(warn!.text).toContain("Send it by hand (text below).");
+    expect(warn!.opts!.buttons![0]![0]).toMatchObject({ text: "Open profile" });
+    expect(text!.text).toBe("first dm");
   });
 
   it("says when there's no profile to connect with, and when sending is paused", async () => {
@@ -228,7 +250,7 @@ describe("LeadBot with the Chrome sender", () => {
     await bot.handleUpdate(text("/resume"));
     expect(queue.isPaused()).toBe(false);
     await bot.handleUpdate(text("/queue"));
-    expect(tg.sent.at(-1)!.text).toBe("📋 0 actions waiting.\nLast 24h: 0/15 comments, 0/10 connection requests.");
+    expect(tg.sent.at(-1)!.text).toBe("📋 0 actions waiting.\nLast 24h: 0/15 comments, 0/10 connection requests, 0/15 DMs.");
   });
 
   it("reports a sent comment", async () => {

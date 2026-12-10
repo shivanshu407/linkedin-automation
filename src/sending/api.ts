@@ -8,10 +8,11 @@ import type { SendJob, SendQueue } from "./queue.js";
  *
  *   GET  /v1/health              -> { ok, paused, queued }
  *   GET  /v1/jobs/next           -> 200 { job } | 204 (header x-blocked-reason when blocked)
- *   POST /v1/jobs/:id/result     <- { ok: boolean, error?: string, detail?: string, dryRun?: boolean }  -> 200 { job }
+ *   POST /v1/jobs/:id/result     <- { ok: boolean, error?: string, detail?: string, dryRun?: boolean, waiting?: boolean }  -> 200 { job }
  *
  * A dry run (the helper found everything but clicked nothing) puts the job back in the queue and pauses
- * sending, so the user can check the result before anything is posted.
+ * sending, so the user can check the result before anything is posted. `waiting` (a DM whose recipient
+ * hasn't accepted the connection yet) reschedules the job quietly; only giving up is reported.
  */
 export interface ResultInfo {
   dryRun: boolean;
@@ -71,12 +72,17 @@ export function createSendApi(opts: {
       }
       const m = /^\/v1\/jobs\/(\d+)\/result$/.exec(url.pathname);
       if (req.method === "POST" && m) {
-        const body = (await readJson(req)) as { ok?: unknown; error?: unknown; detail?: unknown; dryRun?: unknown };
+        const body = (await readJson(req)) as { ok?: unknown; error?: unknown; detail?: unknown; dryRun?: unknown; waiting?: unknown };
         if (typeof body.ok !== "boolean") return send(res, 400, { error: "ok must be true or false" });
         const id = Number(m[1]);
         const info: ResultInfo = { dryRun: body.dryRun === true, detail: typeof body.detail === "string" ? body.detail.slice(0, 300) : undefined };
         let job: SendJob | undefined;
-        if (info.dryRun && body.ok) {
+        if (body.waiting === true && !body.ok) {
+          const deferred = opts.queue.defer(id);
+          if (!deferred.job) return send(res, 404, { error: "no such job" });
+          if (!deferred.expired) return send(res, 200, { job: deferred.job });
+          job = deferred.job;
+        } else if (info.dryRun && body.ok) {
           job = opts.queue.requeue(id);
           if (job) opts.queue.setPaused(true);
         } else {

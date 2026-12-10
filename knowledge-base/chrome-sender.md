@@ -7,7 +7,7 @@ When the user taps ✅ Approve in Telegram, the bot queues LinkedIn actions for 
 
 A Chrome extension in the user's own logged-in Chrome polls the bot once a minute. It performs one due action in a background tab, checks the action worked, and reports back. Telegram then says ✅ Done, or ⚠️ with the reason and the text to post by hand.
 
-The DM is not automated: LinkedIn only allows DMs to connections. The bot sends the DM text to Telegram, to send once the person accepts.
+**The DM is automated (since 2026-12-10).** It is queued behind the connection request and first checked about 2 hours later, then every 3 hours. It is sent once they accept, and dropped with a Telegram note after 14 days. Acceptance is checked on the user's **connections page** (newest first, matched by profile link), not by visiting their profile, so they don't see repeated profile views. Only after acceptance does the extension open their profile (it must show "· 1st"), follow the Message link to `linkedin.com/messaging/compose/`, type, send, and check the message is in the conversation. A lead with no personal profile link gets no connection request or DM; Telegram still shows the DM text.
 
 Nothing is sent without the user's Approve. There is no stealth or anti-detection layer: it is a real browser, the user's own login, low volume, spaced out, and every action approved. That was decided with the user on 2026-12-10.
 
@@ -44,6 +44,22 @@ Nothing is sent without the user's Approve. There is no stealth or anti-detectio
 - **Profile:** the name is the first `h1`/`h2` in `main`. Creators show **Follow** first and hide Connect under the top card's **More** button. The sidebar has other people's buttons labelled "Invite <name> to connect", so the script only clicks an invite labelled with **this** profile's exact name, or a "Connect" item that appeared after opening More.
 - **Invitation dialog:** `[role="dialog"]` with "Send without a note". The script detects the weekly-limit text (`LIMIT`) and email-required dialogs (`NEEDS_EMAIL`). Success means the top card shows **Pending**.
 
+## DM flow details
+- **Queue:** `enqueueLead` adds `dm` with `after_job_id` set to the connect job, and `not_before` set to the connect delay plus `dmFirstCheckHours` (2).
+- **Not accepted yet:** the extension reports `{ ok: false, waiting: true }` and the API calls `queue.defer()`. That requeues the job after `dmRecheckHours` (3) without using up an attempt and sends **no** Telegram message. After `dmMaxWaitDays` (14) it fails with `NOT_ACCEPTED`, and the bot says so.
+- **Failures cascade:** if the connection request fails, the DM is cancelled too (`cancelDependents` is recursive).
+- **Runner:** a DM job uses one tab and three pages:
+  1. `CONNECTIONS_URL`, with `{kind: "connected", slug}`;
+  2. their profile, with `{kind: "dm_prepare"}`, which returns `composeUrl`;
+  3. `composeUrl` (must match `https://www.linkedin.com/messaging/compose/`), with `{kind: "dm", text}`.
+
+  A "waiting" result doesn't stop the poll; other due actions still run.
+- **Live structure (read on 2026-12-10, read-only):**
+  - The connections page lists the 10 newest connections ("Connected on …"), with links `/in/<slug>/`.
+  - A connected profile shows "· 1st" and a Message `<a href="/messaging/compose/?profileUrn=…&recipient=…">`.
+  - The compose page has `div[contenteditable][role=textbox][aria-label="Write a message…"]` (class `msg-form__contenteditable`), plus a submit button "Send" in the same `<form>`, disabled until there is text.
+- **Hidden dialogs (ISSUE-003):** LinkedIn pages carry hidden `role="dialog"` elements from the video player ("Modal Window", "Caption Settings Dialog"). The invitation-dialog lookup only accepts a shown dialog that appeared after clicking Connect, and waits for its buttons.
+
 ## Error codes from the page script
 | Code | Meaning | Bot reaction |
 |---|---|---|
@@ -51,7 +67,10 @@ Nothing is sent without the user's Approve. There is no stealth or anti-detectio
 | `LIMIT` | weekly invitation limit | pauses all sending |
 | `UNCONFIRMED` | clicked but couldn't see the result | says "check before doing it by hand"; no text resent |
 | `NO_COMMENT_BOX`, `TYPE_FAILED`, `NO_SUBMIT` | comment couldn't be posted | sends the text to post by hand; cancels the connection request |
-| `NO_CONNECT`, `NEEDS_EMAIL`, `NO_SEND` | connection request couldn't be sent | reports it with an "Open profile" button |
+| `NO_CONNECT`, `NEEDS_EMAIL`, `NO_SEND` | connection request couldn't be sent | reports it with an "Open profile" button; the DM is cancelled too (`NO_SEND` lists the buttons it saw) |
+| `NOT_CONNECTED` (with `waiting`) | DM recipient hasn't accepted yet | rescheduled quietly |
+| `NOT_ACCEPTED` | no acceptance within 14 days | "⌛ … won't be sent" |
+| `NO_MESSAGE_BOX`, `NO_SEND` (DM) | DM couldn't be sent | sends the DM text to send by hand |
 
 ## Conventions and rules
 - The extension starts in **dry run**: it finds everything and clicks nothing. A successful dry run pauses sending; the user turns dry run off and sends `/resume`.

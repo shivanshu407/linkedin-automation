@@ -21,3 +21,37 @@
 **Workaround**: For an UNCONFIRMED result, check the post before posting by hand.
 **Fix**: Match `p`/`span` elements by their whole `textContent` (excluding the editor and anything containing it). The job was corrected to `sent` after checking the live post.
 **Regression Test**: `src/extension/actions.test.js` › "confirms a comment LinkedIn renders with nested elements inside the text" (fails on the old code)
+
+## ISSUE-003: Connection request failed with NO_SEND because of hidden video-player dialogs
+**Status**: Resolved
+**Severity**: High
+**Discovered**: 2026-12-10
+**Resolved**: 2026-12-10
+**Symptom**: Telegram showed "Couldn't send the connection request to Sana Altaf: NO_SEND: the invitation dialog had no Send button". No invitation was sent: her profile still showed Connect, at 3rd degree.
+**Root Cause**: `findDialog` took the first `[role="dialog"]` on the page. LinkedIn profiles already contain two hidden dialogs from the video player (`display: none`, `aria-hidden`), so the real invitation dialog was never used.
+**Workaround**: None needed now. Before the fix: send the request by hand.
+**Fix**: Only accept a shown dialog that appeared after the click, and wait up to 6 seconds for its buttons. `NO_SEND` now lists the buttons it saw. Sana's connection request (and the new DM) were re-queued.
+**Regression Test**: `src/extension/actions.test.js` › "ignores LinkedIn's hidden video-player dialogs…" (fails on the old code); also "waits for the dialog's buttons when they render after the dialog".
+
+## ISSUE-004: Connect under "More" not sent; could have matched a sidebar suggestion
+**Status**: Resolved
+**Severity**: High
+**Discovered**: 2026-12-10
+**Resolved**: 2026-12-10
+**Symptom**: Sana Altaf's retried connection request reported `UNCONFIRMED: clicked Connect but the profile doesn't show Pending`. Her invitation was not on the sent-invitations page, so nothing was sent.
+**Root Cause**: Three things, found by reading her live profile read-only:
+1. Connect under More is an `<a role="menuitem" aria-label="Invite <name> to connect">` link.
+2. No `role="dialog"` window was detected after the bare `.click()`. Possible reasons: the window is an `aria-modal`/`<dialog>` element, or the item needs a full pointer/mouse sequence. Not observed directly, because Claude clicking Connect for diagnosis was blocked.
+3. On such profiles, Pending shows inside the More menu, not on the top card.
+
+Also: after More opened, the fallback accepted *any* newly rendered "Connect" button. Sidebar suggestions ("Invite <someone else> to connect") load late, so it could have picked another person. That never happened (nothing was sent that day).
+**Workaround**: Send by hand.
+**Fix**:
+- The fallback only accepts this person's exact invite label, or a "Connect" item inside an open `[role="menu"]`, never inside `aside`.
+- Activation is a full press (pointer/mouse down/up, then click).
+- Window detection includes `dialog[open]` and `[aria-modal="true"]`, and the Send button is looked for anywhere new.
+- Success is confirmed by top-card Pending, an "invitation … sent" notice, or Pending/Withdraw inside More.
+- If no window opens and nothing is pending: `NO_DIALOG … Nothing was sent.`
+
+Sending was paused and Sana's request re-queued (jobs 9/10) until the user reloads the extension.
+**Regression Test**: `src/extension/actions.test.js` › "connect on a profile like Sana Altaf's" (3 tests; all fail on the previous version)

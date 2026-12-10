@@ -12,7 +12,7 @@ async function render() {
   $("token").value = s.token ?? "";
   const st = s.status ?? {};
   const last = st.lastJob
-    ? `\nLast: ${st.lastJob.kind} ${st.lastJob.ok ? (st.lastJob.dryRun ? "dry run OK" : "sent") : "failed"}` +
+    ? `\nLast: ${st.lastJob.kind} ${st.lastJob.ok ? (st.lastJob.dryRun ? "dry run OK" : "sent") : st.lastJob.waiting ? "waiting for them to accept" : "failed"}` +
       `${st.lastJob.detail ? ` (${st.lastJob.detail})` : ""}${st.lastJob.error ? `\n${st.lastJob.error}` : ""}`
     : "";
   $("status").textContent = `${st.state ?? "Not checked yet"}\nChecked ${ago(st.lastCheck)}${last}`;

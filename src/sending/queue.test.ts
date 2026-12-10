@@ -22,12 +22,13 @@ function setup(limits: SendLimits = DEFAULT_LIMITS) {
 }
 
 describe("SendQueue", () => {
-  it("queues a comment on the post, then a connection request to the author", () => {
+  it("queues a comment on the post, a connection request, and the DM for when they accept", () => {
     const { queue, approvedLead } = setup();
     const lead = approvedLead();
     expect(queue.enqueueLead(lead).map((j) => [j.kind, j.targetUrl, j.text])).toEqual([
       ["comment", lead.post.url, lead.draft.comment],
       ["connect", "https://www.linkedin.com/in/sam/", ""],
+      ["dm", "https://www.linkedin.com/in/sam/", lead.draft.dm],
     ]);
   });
 
@@ -93,6 +94,7 @@ describe("SendQueue", () => {
     expect(queue.jobsForLead(lead.id).map((j) => [j.status, j.error])).toEqual([
       ["failed", "comment box not found"],
       ["cancelled", null],
+      ["cancelled", null],
     ]);
   });
 
@@ -129,7 +131,7 @@ describe("SendQueue", () => {
     const { queue, approvedLead } = setup();
     queue.enqueueLead(approvedLead());
     queue.finish(queue.claimNext()!.id, true);
-    expect(queue.summary()).toMatchObject({ queued: 1, sentToday: { comment: 1, connect: 0, dm: 0 }, paused: false });
+    expect(queue.summary()).toMatchObject({ queued: 2, waitingForAccept: 0, sentToday: { comment: 1, connect: 0, dm: 0 }, paused: false });
   });
 });
 
@@ -145,7 +147,55 @@ describe("SendQueue after a dry run or manual send", () => {
     const { queue, approvedLead } = setup();
     const lead = approvedLead();
     queue.enqueueLead(lead);
-    expect(queue.cancelLead(lead.id)).toBe(2);
+    expect(queue.cancelLead(lead.id)).toBe(3);
     expect(queue.claimNext()).toBeUndefined();
+  });
+});
+
+describe("SendQueue DMs after acceptance", () => {
+  function sendCommentAndConnect() {
+    const t = setup();
+    const lead = t.approvedLead();
+    t.queue.enqueueLead(lead);
+    t.queue.finish(t.queue.claimNext()!.id, true); // comment
+    t.advance(5);
+    t.queue.finish(t.queue.claimNext()!.id, true); // connection request
+    return { ...t, lead };
+  }
+
+  it("holds the DM until the connection request is sent and the first check is due (about 2 hours)", () => {
+    const { queue, advance } = sendCommentAndConnect();
+    expect(queue.claimNext()).toBeUndefined();
+    expect(queue.summary().waitingForAccept).toBe(1);
+    advance(2 * 60);
+    expect(queue.claimNext()!.kind).toBe("dm");
+  });
+
+  it("checks again every 3 hours while they haven't accepted, without using up attempts", () => {
+    const { queue, advance } = sendCommentAndConnect();
+    advance(2 * 60);
+    const dm = queue.claimNext()!;
+    expect(queue.defer(dm.id)).toMatchObject({ expired: false, job: { status: "queued", attempts: 0 } });
+    advance(2 * 60);
+    expect(queue.claimNext()).toBeUndefined();
+    advance(60);
+    expect(queue.claimNext()!.id).toBe(dm.id);
+  });
+
+  it("gives up with NOT_ACCEPTED after 14 days", () => {
+    const { queue, advance } = sendCommentAndConnect();
+    advance(14 * 24 * 60);
+    const dm = queue.claimNext()!;
+    expect(queue.defer(dm.id)).toMatchObject({ expired: true, job: { status: "failed", error: "NOT_ACCEPTED: no acceptance within 14 days" } });
+  });
+
+  it("drops the DM when the connection request fails", () => {
+    const { queue, approvedLead, advance } = setup();
+    const lead = approvedLead();
+    queue.enqueueLead(lead);
+    queue.finish(queue.claimNext()!.id, true);
+    advance(5);
+    queue.finish(queue.claimNext()!.id, false, "NO_CONNECT: x");
+    expect(queue.jobsForLead(lead.id).map((j) => j.status)).toEqual(["sent", "failed", "cancelled"]);
   });
 });

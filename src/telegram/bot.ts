@@ -156,11 +156,18 @@ export class LeadBot {
     const lead = this.store.getLead(leadId)!;
     const jobs = this.sending!.enqueueLead(lead);
     this.store.logEvent(lead.id, "queued", jobs.map((j) => j.kind).join(","));
-    const steps = jobs.map((j) => (j.kind === "comment" ? "the comment" : "a connection request")).join(", then ");
-    const noConnect = jobs.length === 1 ? " (no personal profile link, so no connection request)" : "";
+    const label = { comment: "the comment", connect: "a connection request", dm: "the DM once they accept" } as const;
+    const steps = jobs.map((j) => label[j.kind]).join(", then ");
+    const noConnect = jobs.length === 1 ? " (no personal profile link, so no connection request or DM)" : "";
     await this.closeCard(lead.id, `✅ <b>Approved.</b> Your Chrome will post ${steps}${noConnect}.`);
     if (this.sending!.isPaused()) await this.tg.sendMessage(this.ownerChatId, "⏸ Sending is paused, so this goes out after /resume.");
-    await this.tg.sendMessage(this.ownerChatId, `✉️ DM for ${lead.post.authorName}. Send it once they accept your connection 👇`);
+    const autoDm = jobs.some((j) => j.kind === "dm");
+    await this.tg.sendMessage(
+      this.ownerChatId,
+      autoDm
+        ? `✉️ This DM goes to ${lead.post.authorName} automatically once they accept 👇`
+        : `✉️ DM for ${lead.post.authorName}. Send it by hand if you connect 👇`,
+    );
     await this.tg.sendMessage(this.ownerChatId, lead.draft.dm);
   }
 
@@ -177,7 +184,8 @@ export class LeadBot {
     const s = this.sending.summary();
     return [
       `📋 ${s.queued} action${s.queued === 1 ? "" : "s"} waiting${s.paused ? " (⏸ paused)" : ""}.`,
-      `Last 24h: ${s.sentToday.comment}/${s.limits.perDay.comment} comments, ${s.sentToday.connect}/${s.limits.perDay.connect} connection requests.`,
+      ...(s.waitingForAccept ? [`✉️ ${s.waitingForAccept} DM${s.waitingForAccept === 1 ? "" : "s"} waiting for a connection to be accepted.`] : []),
+      `Last 24h: ${s.sentToday.comment}/${s.limits.perDay.comment} comments, ${s.sentToday.connect}/${s.limits.perDay.connect} connection requests, ${s.sentToday.dm}/${s.limits.perDay.dm} DMs.`,
     ].join("\n");
   }
 
@@ -204,17 +212,23 @@ export class LeadBot {
 
     const err = job.error ?? "unknown error";
     this.store.logEvent(job.leadId, "send_failed", `${job.kind}: ${err}`);
+    if (job.kind === "dm" && /^NOT_ACCEPTED\b/.test(err)) {
+      const days = this.sending?.limitsInfo().dmMaxWaitDays ?? 14;
+      await this.notify(`⌛ ${name} hasn't accepted your connection request in ${days} days, so the DM won't be sent.`);
+      return;
+    }
     const stop = /^(CHECKPOINT|LIMIT)\b/.test(err);
     if (stop) this.sending?.setPaused(true);
     const lines = [`⚠️ Couldn't send the ${what}: ${err}`];
     if (stop) lines.push("⏸ All sending is paused. Sort it out in Chrome, then /resume.");
     if (/^UNCONFIRMED\b/.test(err)) lines.push("It may have gone through: check before doing it by hand.");
     else if (job.kind === "comment") lines.push("Post it by hand (text below).");
-    if (job.kind === "comment" && this.sending?.jobsForLead(job.leadId).some((j) => j.kind === "connect" && j.status === "cancelled")) {
-      lines.push("The connection request was cancelled too.");
-    }
+    else if (job.kind === "dm") lines.push("Send it by hand (text below).");
+    const cancelled = this.sending?.jobsForLead(job.leadId).filter((j) => j.id > job.id && j.status === "cancelled").map((j) => j.kind) ?? [];
+    if (cancelled.includes("connect")) lines.push("The connection request was cancelled too.");
+    if (cancelled.includes("dm")) lines.push("The automatic DM was cancelled too.");
     await this.tg.sendMessage(this.ownerChatId, lines.join("\n"), { buttons: open });
-    if (job.kind === "comment" && !/^UNCONFIRMED\b/.test(err)) await this.tg.sendMessage(this.ownerChatId, job.text);
+    if ((job.kind === "comment" || job.kind === "dm") && !/^UNCONFIRMED\b/.test(err)) await this.tg.sendMessage(this.ownerChatId, job.text);
   }
 
   private async revise(leadId: number, instruction: string): Promise<void> {

@@ -27,6 +27,12 @@ export interface SendLimits {
   /** A claimed job not reported back within this many minutes goes back to the queue (or fails). */
   claimTimeoutMinutes: number;
   maxAttempts: number;
+  /** Hours after the connection request before the first check for acceptance. */
+  dmFirstCheckHours: number;
+  /** Hours between later acceptance checks. */
+  dmRecheckHours: number;
+  /** Days to wait for acceptance before dropping the DM. */
+  dmMaxWaitDays: number;
 }
 
 export const DEFAULT_LIMITS: SendLimits = {
@@ -37,6 +43,9 @@ export const DEFAULT_LIMITS: SendLimits = {
   connectDelayMinutes: 5,
   claimTimeoutMinutes: 10,
   maxAttempts: 2,
+  dmFirstCheckHours: 2,
+  dmRecheckHours: 3,
+  dmMaxWaitDays: 14,
 };
 
 const PAUSED_KEY = "sending_paused";
@@ -90,13 +99,35 @@ export class SendQueue {
     return Number(res.lastInsertRowid);
   }
 
-  /** Queues the comment, then (for people, not company pages) a connection request a few minutes after it. */
+  /**
+   * Queues the comment; for people (not company pages) also a connection request a few minutes later, and
+   * the DM, which waits until they accept (checked by the extension, see `defer`).
+   */
   enqueueLead(lead: Lead): SendJob[] {
     const commentId = this.insert(lead.id, "comment", lead.post.url, lead.draft.comment, null, 0);
     if (isPersonUrl(lead.post.authorUrl)) {
-      this.insert(lead.id, "connect", lead.post.authorUrl, "", commentId, this.limits.connectDelayMinutes);
+      const connectId = this.insert(lead.id, "connect", lead.post.authorUrl, "", commentId, this.limits.connectDelayMinutes);
+      const firstCheck = this.limits.connectDelayMinutes + this.limits.dmFirstCheckHours * 60;
+      this.insert(lead.id, "dm", lead.post.authorUrl, lead.draft.dm, connectId, firstCheck);
     }
     return this.jobsForLead(lead.id);
+  }
+
+  /**
+   * The DM's recipient hasn't accepted yet: check again later without using up an attempt. After
+   * `dmMaxWaitDays` the DM fails with NOT_ACCEPTED. Returns the job and whether it expired.
+   */
+  defer(id: number): { job: SendJob | undefined; expired: boolean } {
+    const row = this.db.prepare("SELECT * FROM send_jobs WHERE id = ?").get(id) as (JobRow & { created_at: string }) | undefined;
+    if (!row || row.status !== "claimed") return { job: row && toJob(row), expired: false };
+    const ageDays = (this.now().getTime() - new Date(row.created_at).getTime()) / 86_400_000;
+    if (ageDays >= this.limits.dmMaxWaitDays) {
+      return { job: this.finish(id, false, `NOT_ACCEPTED: no acceptance within ${this.limits.dmMaxWaitDays} days`), expired: true };
+    }
+    this.db
+      .prepare("UPDATE send_jobs SET status = 'queued', claimed_at = NULL, attempts = MAX(attempts - 1, 0), not_before = ? WHERE id = ?")
+      .run(this.iso(this.limits.dmRecheckHours * 60), id);
+    return { job: this.get(id), expired: false };
   }
 
   jobsForLead(leadId: number): SendJob[] {
@@ -176,12 +207,17 @@ export class SendQueue {
     this.db
       .prepare("UPDATE send_jobs SET status = ?, finished_at = ?, error = ? WHERE id = ?")
       .run(ok ? "sent" : "failed", this.iso(), ok ? null : (error ?? "unknown error"), id);
-    if (!ok) {
-      this.db
-        .prepare("UPDATE send_jobs SET status = 'cancelled', finished_at = ? WHERE after_job_id = ? AND status = 'queued'")
-        .run(this.iso(), id);
-    }
+    if (!ok) this.cancelDependents(id);
     return this.get(id);
+  }
+
+  /** Cancels queued jobs that depend on this one, and the ones depending on those. */
+  private cancelDependents(id: number): void {
+    const deps = this.db.prepare("SELECT id FROM send_jobs WHERE after_job_id = ? AND status = 'queued'").all(id) as { id: number }[];
+    for (const d of deps) {
+      this.db.prepare("UPDATE send_jobs SET status = 'cancelled', finished_at = ? WHERE id = ?").run(this.iso(), d.id);
+      this.cancelDependents(d.id);
+    }
   }
 
   /** Puts a claimed job back in the queue without using up an attempt (after a dry run). */
@@ -201,11 +237,22 @@ export class SendQueue {
     );
   }
 
+  limitsInfo(): SendLimits {
+    return this.limits;
+  }
+
   /** Counts for /queue. */
-  summary(): { queued: number; sentToday: Record<JobKind, number>; paused: boolean; limits: SendLimits } {
+  summary(): { queued: number; waitingForAccept: number; sentToday: Record<JobKind, number>; paused: boolean; limits: SendLimits } {
+    const { w } = this.db
+      .prepare(
+        `SELECT COUNT(*) AS w FROM send_jobs j JOIN send_jobs dep ON dep.id = j.after_job_id
+         WHERE j.kind = 'dm' AND j.status = 'queued' AND dep.status = 'sent'`,
+      )
+      .get() as { w: number };
     const { n } = this.db.prepare("SELECT COUNT(*) AS n FROM send_jobs WHERE status IN ('queued', 'claimed')").get() as { n: number };
     return {
-      queued: n,
+      queued: n - w,
+      waitingForAccept: w,
       sentToday: { comment: this.sentInLastDay("comment"), connect: this.sentInLastDay("connect"), dm: this.sentInLastDay("dm") },
       paused: this.isPaused(),
       limits: this.limits,

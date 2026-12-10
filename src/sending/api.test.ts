@@ -97,4 +97,19 @@ describe("send API", () => {
     expect(res.status).toBe(200);
     expect(queue.get(job.id)!.status).toBe("sent");
   });
+
+  it("quietly reschedules a DM whose recipient hasn't accepted yet", async () => {
+    const { call, queue, store, results } = await setup();
+    const id = store.createLead({ ...samplePost, id: "p-dm", url: "https://li/p-dm", authorUrl: "https://www.linkedin.com/in/dee/" }, sampleScore, { comment: "c", dm: "d" });
+    queue.enqueueLead(store.getLead(id)!);
+    const db = (queue as unknown as { db: { prepare(sql: string): { run(...a: unknown[]): unknown } } }).db;
+    db.prepare("UPDATE send_jobs SET status = 'sent' WHERE kind IN ('comment', 'connect')").run();
+    db.prepare("UPDATE send_jobs SET not_before = '2000-01-01T00:00:00.000Z' WHERE kind = 'dm'").run();
+    const { job } = (await (await call("/v1/jobs/next")).json()) as { job: { id: number; kind: string } };
+    expect(job.kind).toBe("dm");
+    const res = await call(`/v1/jobs/${job.id}/result`, { method: "POST", body: JSON.stringify({ ok: false, waiting: true, error: "NOT_CONNECTED: x" }) });
+    expect(res.status).toBe(200);
+    expect(queue.get(job.id)!.status).toBe("queued");
+    expect(results).toEqual([]);
+  });
 });
