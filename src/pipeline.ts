@@ -6,7 +6,7 @@ import { SpendCapReachedError } from "./claude/spend-cap.js";
 import type { ClaudeDeps } from "./claude/structured-call.js";
 import { ApifyLimitError, type PostSource } from "./leads/apify.js";
 import type { LinkedInPost } from "./leads/post.js";
-import { prefilter } from "./leads/prefilter.js";
+import { hasProjectBudget, prefilter } from "./leads/prefilter.js";
 import type { SearchConfig } from "./leads/searches.js";
 import type { LeadStore } from "./leads/store.js";
 
@@ -100,8 +100,7 @@ export async function runCycle(ctx: CycleContext): Promise<CycleSummary> {
     ctx.store.savePost(post);
     let settled = false;
     try {
-      const verdict = await gatePost(ctx.deps, post);
-      if (!verdict.buyer) {
+      if (!hasProjectBudget(post.text) && !(await gatePost(ctx.deps, post)).buyer) {
         settled = true;
         sum.gated++;
         continue;

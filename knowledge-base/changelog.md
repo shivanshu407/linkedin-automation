@@ -1,5 +1,63 @@
 # Changelog
 
+## 2026-12-14 — Fix automatic DMs lost when Chrome had no window
+**What**: When Chrome has no open window, the extension opens a minimised window of its own. A DM that fails before anything is typed is retried later instead of failed. The three lost DMs were re-queued.
+**Why**: Every due DM failed with "No current window" (ISSUE-009), so no automatic DM has ever been sent.
+**Impact**: The extension must be reloaded (version 0.2.1) on every PC that sends: the user's laptop and the employee's PC from `dist/Acceleret-LinkedIn-Sender.zip`. DM jobs 10, 13 and 16 are due again from 2026-12-14T05:42Z; the server database was backed up first. The bot's code is unchanged; only the extension changed.
+**Files Changed**: `extension/runner.js`, `extension/manifest.json`, `src/extension/runner.test.js`, `knowledge-base/{known-issues,chrome-sender,changelog,active-context}.md`.
+**Tests**: 3 new runner tests. Full suite 238/238 passes; `tsc` is clean. The no-window test throws without the fix, because the fake `tabs.create` throws.
+**Commit**: uncommitted (together with the 2026-12-10 and 2026-12-13 work).
+
+Also reviewed on 2026-12-14: ChatGPT's work of 12–13 Dec (100 queries, quiet searches, /status, /prospects, budget fast path). Its 235 tests pass.
+- Apify had used $9.51 of its $10 monthly limit, and the bot stops searching at $9.75 (the reserve check). The user must raise the plan or limit.
+- With 100 queries, Apify spend runs about $5–6 a day.
+
+## 2026-12-13 — Expanded LinkedIn searches to 100 queries
+**What**: Preserved eight searches and added 92 distinct queries for software buyers across ten groups.
+**Why**: The owner asked for broader coverage of paid software work.
+**Impact**: Every default search sends 100 queries. Runtime and Apify usage may rise. Schedules, post limits, existing overrides and lead approval rules are unchanged.
+**Files Changed**: `src/leads/searches.ts`, `src/leads/searches.test.ts`, `src/leads/apify.test.ts`, `knowledge-base/{active-context,changelog,decisions,search-cycle}.md`.
+**Tests**: Both count regressions failed at eight before the change. Focused tests 38/38 passed. Full suite 235/235 and typecheck passed.
+**Commit**: Uncommitted working tree.
+
+- Verified that the GCP service started with 100 queries and that the deployed file matched the tested source.
+- Server-side simulated HTTP captured all 100 queries for both fresh and discovery searches with zero routine notifications. No extra paid search was started.
+
+## 2026-12-13 — Quiet scheduled searches and recovery of paid software requests
+**What**: Added wider discovery, on-demand search status and manual prospects. Fixed dropped freelance requests, silent failed searches and routine Telegram summaries.
+**Why**: The live bot reported no leads every half hour while rejecting real paid work before scoring.
+**Impact**: More Apify results, some additional full scores and fewer Telegram notifications. Manual prospects do not create drafts, queue actions or change automatic lead thresholds.
+**Files Changed**: `src/{pipeline,scheduler}.ts`, `src/claude/scorer.ts`, `src/leads/{apify,prefilter,searches,store}.ts`, `src/telegram/{bot,card,run,search}.ts`, adjacent tests for pipeline, scheduler, leads, bot, card and search, `docs/operator-guide.md`, `knowledge-base/{README,active-context,changelog,claude-api,decisions,known-issues,search-cycle,telegram}.md`.
+**Tests**: Baseline 210 passed. Final 233 passed in 30 files and typecheck passed. Tests cover trigger separation, quiet results, warnings, filters, model routing, status and prospect selection and rendering.
+**Commit**: Uncommitted working tree.
+
+- Verified the live GCP service and deployed file contents with scoped releases and rollback copies. No changes to credentials, schema, sender or approval settings.
+- First 24-hour run returned 102 posts including 52 new and zero automatic leads. A transient Telegram polling reset occurred and a read-only Telegram API check succeeded.
+- Two previously missed paid projects received full logged scores without replaying the whole dataset. A read-only check of the deployed handlers using a capture transport rendered five LinkedIn links, including both projects. No test messages were sent.
+
+## 2026-12-10 — Moved to GCP; handover docs
+**What**: The bot now runs on the GCP VM `linkedin-bot` (project `acceleret-linkedin-bot`) as a systemd service, behind Caddy HTTPS at `https://34-14-213-10.sslip.io`, with daily disk snapshots. The database and settings were migrated from the laptop.
+- The extension points at the server; its manifest is 0.2.0 and adds the host permission.
+- `sender:setup` accepts `--api-url`.
+- Group-chat commands (`/cmd@bot`) are understood.
+- New operator guide and deployment notes.
+
+**Why**: The user wants nothing to depend on Claude or their PC, and is handing operation to an employee tomorrow.
+**Impact**: The laptop must not run the bot. The employee's Chrome (with `dist/Acceleret-LinkedIn-Sender.zip`, which contains the token) does the sending. Approved items queue while that Chrome is closed.
+**Files Changed**:
+- Deploy: `deploy/{server-setup.sh,linkedin-bot.service,Caddyfile,deploy.ps1}`, `.gitattributes`.
+- Extension: `extension/manifest.json`.
+- Code: `src/sending/setup-cli.ts`, `src/telegram/bot.ts` + test.
+- Docs: `docs/operator-guide.md`, `knowledge-base/{deployment (new),README,decisions,changelog,active-context}.md`.
+
+**Tests**: 210/210 pass; `tsc --noEmit` clean. New: a group-command test. Verified live:
+- the service is active and logs "Lead bot running";
+- HTTPS health returns 200 with the token, 401 without, 403 from a web origin;
+- `deploy.ps1` ran end to end and the server runs the new code.
+
+Not yet verified: the extension polling the server from a real Chrome (the user must reload it).
+**Commit**: not committed yet
+
 ## 2026-12-10 — Network time limits and retries (ISSUE-005)
 **What**: Every Apify and Telegram request now has a time limit. Connection drops are retried where that's safe (never when starting an Apify run). Each search waits on Apify for at most 15 minutes.
 **Why**: A `/search` reply was lost to a connection reset, and calls had no timeouts.

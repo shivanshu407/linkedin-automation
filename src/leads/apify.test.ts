@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { ApifyLimitError, ApifyPostSource, POST_SEARCH_ACTOR, toPost } from "./apify.js";
+import { DISCOVERY_POSTS_PER_QUERY, loadSearchConfig } from "./searches.js";
 
 const item = {
   id: "7536458531772776448",
@@ -38,6 +39,21 @@ function json(body: unknown, status = 200) {
 }
 
 describe("ApifyPostSource", () => {
+  it("sends all 100 default queries together for both fresh and discovery searches", async () => {
+    const { queries, maxPostsPerQuery, sortBy } = loadSearchConfig({});
+    for (const limit of [maxPostsPerQuery, DISCOVERY_POSTS_PER_QUERY]) {
+      const fetchImpl = vi.fn()
+        .mockResolvedValueOnce(json({ data: { id: "r", status: "SUCCEEDED", defaultDatasetId: "ds" } }))
+        .mockResolvedValueOnce(json([]));
+      await new ApifyPostSource("tok", fetchImpl).search({ queries, maxPostsPerQuery: limit, sortBy });
+      const input = JSON.parse(fetchImpl.mock.calls[0]![1].body);
+      expect(input.searchQueries).toHaveLength(100);
+      expect(input.searchQueries).toEqual(queries);
+      expect(input.maxPosts).toBe(limit);
+      expect(fetchImpl).toHaveBeenCalledTimes(2);
+    }
+  });
+
   it("runs the search with the queries and an exact posted-since time, waits, and returns the posts", async () => {
     const fetchImpl = vi
       .fn()
@@ -84,6 +100,14 @@ describe("ApifyPostSource", () => {
       .mockResolvedValueOnce(json([item]));
     const source = new ApifyPostSource("tok", fetchImpl as unknown as typeof fetch, async () => {});
     await expect(source.search({ queries: ["x"], maxPostsPerQuery: 1 })).resolves.toHaveLength(1);
+  });
+
+  it("does not report an empty failed run as a healthy search with no matches", async () => {
+    const fetchImpl = vi.fn()
+      .mockResolvedValueOnce(json({ data: { id: "r", status: "FAILED", defaultDatasetId: "ds" } }))
+      .mockResolvedValueOnce(json([]));
+    const source = new ApifyPostSource("tok", fetchImpl, async () => {});
+    await expect(source.search({ queries: ["x"], maxPostsPerQuery: 1 })).rejects.toThrow(/FAILED/);
   });
 
   it("reports a used-up plan as ApifyLimitError", async () => {

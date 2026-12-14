@@ -1,0 +1,6 @@
+# HTTPS in front of the bot's Chrome sender API (which itself only listens on 127.0.0.1:47615).
+# __HOST__ is replaced by server-setup.sh, e.g. 34-14-213-10.sslip.io (sslip.io maps the name to the IP,
+# so Let's Encrypt can issue a certificate without buying a domain).
+__HOST__ {
+	reverse_proxy 127.0.0.1:47615
+}

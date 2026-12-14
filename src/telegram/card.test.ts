@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { sampleScore, samplePost } from "../leads/fixtures.js";
 import type { Lead } from "../leads/store.js";
-import { escapeHtml, flag, leadButtons, leadCardText, parseCallback } from "./card.js";
+import { escapeHtml, flag, leadButtons, leadCardText, parseCallback, prospectList } from "./card.js";
 
 const lead: Lead = {
   id: 7,
@@ -43,6 +43,22 @@ describe("lead card", () => {
     expect(flag("unknown")).toBe("🌐");
     expect(flag("gb")).toBe("🇬🇧");
     expect(leadCardText({ ...lead, score: { ...sampleScore, client_country: "unknown" } })).toContain("🌐 Country unknown");
+  });
+});
+
+describe("prospects", () => {
+  it("labels indirect and uncertain leads and safely shortens the post and reason", () => {
+    const text = prospectList([{
+      text: "<website> & " + "x".repeat(2000),
+      postedAt: "2026-12-12T20:00:00Z",
+      url: samplePost.url,
+      score: { ...sampleScore, poster_type: "other", client_country: "unknown", reason: "y".repeat(2000) },
+    }]);
+    expect(text).toContain("Third party");
+    expect(text).toContain("13 Dec · Country unknown");
+    expect(text).toContain("&lt;website&gt; &amp;");
+    expect(text).toContain("y".repeat(240) + "…");
+    expect(text.length).toBeLessThan(800);
   });
 });
 

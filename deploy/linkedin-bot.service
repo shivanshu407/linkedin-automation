@@ -1,0 +1,21 @@
+[Unit]
+Description=Acceleret LinkedIn lead bot (search, Claude, Telegram, Chrome sender API)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=bot
+Group=bot
+WorkingDirectory=/opt/linkedin-bot/app
+ExecStart=/usr/bin/node --no-warnings node_modules/tsx/dist/cli.mjs src/telegram/run.ts
+Restart=always
+RestartSec=10
+# Hardening: the bot only needs its own folder.
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/opt/linkedin-bot
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

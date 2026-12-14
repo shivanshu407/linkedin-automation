@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { renderPostForPrompt, type LinkedInPost } from "../leads/post.js";
+import { hasProjectBudget } from "../leads/prefilter.js";
 import { structuredCall, type ClaudeDeps } from "./structured-call.js";
 
 export const PostScoreSchema = z.object({
@@ -33,6 +34,7 @@ Goal: find people OUTSIDE India who need software built and would pay for it, id
 For each post decide:
 - is_requirement: someone wants software built, or a business problem solved with code, and would pay. Job seekers, people announcing launches, generic advice posts and vendors pitching their own services are not requirements.
 - poster_type: direct_client (the business that needs the work), agency_partner (an agency outsourcing or white-labelling development), recruiter_or_job_seeker (hiring for a salaried role, or someone looking for a job), vendor_pitching, or other.
+- If a third party relays a specific paid freelance build, assess the underlying project and mark the intermediary as other. Flag any unclear access to the buyer. Generic signup ads and lists of gigs are not projects. An experience requirement alone does not mean salaried employment.
 - client_country and outside_india: use the author location, headline and clues in the text such as currency ($, £, €, AUD), time zones, company or city names. If there is no positive evidence the client is outside India, set outside_india to false. "Found in LinkedIn search market" says which country's LinkedIn site the post was published from; it is supporting evidence only, not proof of where the author is, so combine it with other clues and lower country_confidence when it is the only clue.
 - fit_score (0-10): 8-10 = clear, paid, scoped need from a client outside India that a small senior team could deliver remotely; 5-7 = plausible but vague or uncertain; 0-4 = not a fit. Never lower the score because a specific technology is named; Acceleret works in any stack.
 
@@ -61,9 +63,18 @@ export const OTHER_POSTER_MIN_FIT = 8;
  * LinkedIn profile rarely includes one. `outside_india` is still scored and stored, just not required.
  */
 export function qualifies(score: PostScore, minFit: number = DEFAULT_MIN_FIT): boolean {
+  return matches(score, minFit, Math.max(minFit, OTHER_POSTER_MIN_FIT));
+}
+
+/** Manual review only. Keep the buyer and geography rules while allowing more uncertainty about fit. */
+export function isProspect(score: PostScore, text: string): boolean {
+  return matches(score, 5, hasProjectBudget(text) ? 5 : 6);
+}
+
+function matches(score: PostScore, minFit: number, otherMinFit: number): boolean {
   if (!score.is_requirement || score.category === "not_software") return false;
   if (score.client_country.trim().toUpperCase() === "IN") return false;
   if (score.poster_type === "direct_client" || score.poster_type === "agency_partner") return score.fit_score >= minFit;
-  if (score.poster_type === "other") return score.fit_score >= Math.max(minFit, OTHER_POSTER_MIN_FIT);
+  if (score.poster_type === "other") return score.fit_score >= otherMinFit;
   return false;
 }

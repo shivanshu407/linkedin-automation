@@ -79,7 +79,9 @@ Nothing is sent without the user's Approve. There is no stealth or anti-detectio
 - Never add stealth, fingerprint or anti-detection code.
 
 ## Known gotchas
-- The laptop must be on, with Chrome open and the bot running. Otherwise jobs wait in the queue.
+- **Chrome with no window open**: `tabs.create` throws "No current window". The runner then opens a minimised window of its own and closes it afterwards (ISSUE-009).
+- **DM failures before typing** (page didn't load, list unreadable, extension error) are reported as `waiting`, and the bot rechecks at the next acceptance check, up to `dmMaxWaitDays`. Failures once the compose page is reached, and CHECKPOINT, still fail.
+- Chrome must be running on the sending PC (the bot itself runs on GCP; see `deployment.md`). Otherwise jobs wait in the queue.
 - Leads created before 2026-12-10 from the query test have no `author_url`, so they get the comment only.
 - If the extension's service worker restarts mid-job, the claim times out after 10 minutes and is retried once.
 - LinkedIn layout changes produce clear failures (`NO_SUBMIT`, `NO_CONNECT`), never silent ones. Fix `actions.js` against the live page, and add a matching fixture test.

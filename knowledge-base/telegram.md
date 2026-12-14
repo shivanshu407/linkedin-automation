@@ -14,7 +14,14 @@ Three buttons:
 - **🚫 Don't respond**: the lead is closed.
 - **✏️ Edit**: the bot asks what to change. The user's next text message goes to Claude (`reviseDraft`, purpose `revise`). The new version is saved, the old card is marked "Revised", and a fresh card with buttons arrives. This can repeat as many times as needed.
 
-Commands: `/start` or `/help` (what the buttons do), `/cancel` (stop an edit).
+Use `/start` or `/help` for the commands and `/cancel` to stop an edit. When the Chrome sender is enabled, approval queues actions as described in `chrome-sender.md`.
+
+## Search notifications
+- Scheduled searches (fresh and 24-hour) send qualifying cards immediately. The counts go to the server log and SQLite. No routine completion message follows a card or an empty search.
+- `/status` reports the past 24 hours of distinct saved posts and created leads, including previously reviewed leads, plus the latest search outcome in IST. It works during an edit or an active search without calling Apify or Claude. A created lead can count even if card delivery failed.
+- `/search` requests a fresh search and its summary, including zero matches. An active search blocks another one.
+- `/prospects` lists up to five recent projects for manual investigation. `LeadStore.recentProspects()` uses existing scores and `prospectList()` escapes text, shows the source, date, country, fit and reason, and links to LinkedIn. There are no approval buttons, drafts, paid calls or queue writes. See `search-cycle.md` for eligibility.
+- `src/telegram/search.ts` saves the latest report and warning category in `app_state` under `last_search_report` and `last_search_alert`. A search exception, stopped cycle or post failure prompts a warning once until the category changes or a healthy run clears it. Raw errors stay in service logs. A failed notification leaves the previous alert state in place.
 
 ## How it is structured
 - `src/telegram/api.ts`: a minimal Bot API client over `fetch` (sendMessage, editMessageText, answerCallbackQuery, getUpdates). `TelegramPort` is the interface; tests use a fake.
@@ -47,6 +54,7 @@ Tables (in `src/db.ts`):
 - Two copies of the bot polling the same token conflict. Run only one: locally **or** on the server.
 
 ## How it is tested
+- `src/telegram/search.test.ts` covers quiet runs, cards, manual results, failure alerts, and persisted status. `src/telegram/bot.test.ts` covers owner and group command handling during edits. `src/leads/store.test.ts` checks the rolling totals. Run via `npm test -- src/telegram src/leads/store.test.ts`. See `search-cycle.md` for timing.
 - `src/telegram/bot.test.ts`: the card and buttons; approve sends copyable text; skip; a second tap is ignored; strangers are ignored; the full edit loop with a logged `revise` call; the cap blocking a rewrite; `/cancel`; a message with no lead in edit; edit focus moving.
 - `src/telegram/card.test.ts`: card content, HTML escaping, truncation, version label, flags, callback round-trip.
 - `src/leads/store.test.ts`: duplicate posts, lead creation, draft versions, the lead in edit.

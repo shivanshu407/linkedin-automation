@@ -3,7 +3,7 @@ import { createRunner } from "../../extension/runner.js";
 
 const job = { id: 3, kind: "comment", targetUrl: "https://www.linkedin.com/posts/x", text: "hello" };
 
-function fakeChrome({ tabUrl = "https://www.linkedin.com/posts/x", result = { ok: true, detail: "comment is showing on the post" }, storage = {} } = {}) {
+function fakeChrome({ tabUrl = "https://www.linkedin.com/posts/x", result = { ok: true, detail: "comment is showing on the post" }, storage = {}, noWindow = false } = {}) {
   const store = { token: "tok", dryRun: false, ...storage };
   const calls = [];
   let current = tabUrl;
@@ -15,10 +15,19 @@ function fakeChrome({ tabUrl = "https://www.linkedin.com/posts/x", result = { ok
       },
     },
     tabs: {
-      create: async (o) => (calls.push(["create", o]), (current = o.url === job.targetUrl ? tabUrl : o.url), { id: 7 }),
+      create: async (o) => {
+        if (noWindow) throw new Error("No current window");
+        calls.push(["create", o]);
+        current = o.url === job.targetUrl ? tabUrl : o.url;
+        return { id: 7 };
+      },
       get: async () => ({ id: 7, status: "complete", url: current }),
       update: async (_id, o) => void (calls.push(["go", o.url]), (current = o.url)),
       remove: async (id) => void calls.push(["remove", id]),
+    },
+    windows: {
+      create: async (o) => (calls.push(["window", o]), (current = o.url === job.targetUrl ? tabUrl : o.url), { id: 70, tabs: [{ id: 7 }] }),
+      remove: async (id) => void calls.push(["closeWindow", id]),
     },
     scripting: {
       executeScript: async (o) => {
@@ -158,5 +167,43 @@ describe("extension runner", () => {
     const fetchImpl = vi.fn().mockResolvedValueOnce(response(200, { job: dmJob })).mockResolvedValue(response(200, {}));
     await createRunner({ chrome, fetchImpl, pause: async () => {} }).tick();
     expect(JSON.parse(fetchImpl.mock.calls[1][1].body).error).toMatch(/^BAD_TARGET/);
+  });
+
+  it("opens its own minimised window when Chrome has no window open, and closes it afterwards", async () => {
+    const { chrome, calls } = fakeChrome({ noWindow: true });
+    const fetchImpl = vi.fn().mockResolvedValueOnce(response(200, { job })).mockResolvedValueOnce(response(200, {})).mockResolvedValue(response(204));
+    await expect(createRunner({ chrome, fetchImpl, pause: async () => {} }).tick()).resolves.toBe("done");
+    expect(calls[0]).toEqual(["window", { url: job.targetUrl, focused: false, state: "minimized" }]);
+    expect(JSON.parse(fetchImpl.mock.calls[1][1].body)).toMatchObject({ ok: true });
+    expect(calls.at(-1)).toEqual(["closeWindow", 70]);
+    expect(calls.some((c) => c[0] === "remove")).toBe(false);
+  });
+
+  it("retries a DM later instead of losing it when something breaks before the message is typed", async () => {
+    const dmJob = { id: 9, kind: "dm", targetUrl: "https://www.linkedin.com/in/dee/", text: "Hi Dee" };
+    const { chrome } = fakeChrome({ result: (p) => (p.kind === "connected" ? { ok: false, error: "The page script returned nothing" } : { ok: true }) });
+    chrome.tabs.create = async () => { throw new Error("Tabs cannot be edited right now"); };
+    // A waiting DM lets the runner carry on to the next job; 204 means there is none.
+    const fetchImpl = vi.fn().mockResolvedValueOnce(response(200, { job: dmJob })).mockResolvedValueOnce(response(200, {})).mockResolvedValue(response(204));
+    await createRunner({ chrome, fetchImpl, pause: async () => {} }).tick();
+    expect(JSON.parse(fetchImpl.mock.calls[1][1].body)).toMatchObject({ ok: false, waiting: true, error: "Extension error: Tabs cannot be edited right now" });
+  });
+
+  it("still fails a DM when sending itself goes wrong or LinkedIn asks to sign in", async () => {
+    const dmJob = { id: 9, kind: "dm", targetUrl: "https://www.linkedin.com/in/dee/", text: "Hi Dee" };
+    const compose = "https://www.linkedin.com/messaging/compose/?recipient=abc";
+    const sending = fakeChrome({
+      result: (p) => (p.kind === "connected" ? { ok: true, connected: true } : p.kind === "dm_prepare" ? { ok: true, composeUrl: compose } : { ok: false, error: "UNCONFIRMED: x" }),
+    });
+    const f1 = vi.fn().mockResolvedValueOnce(response(200, { job: dmJob })).mockResolvedValue(response(200, {}));
+    await createRunner({ chrome: sending.chrome, fetchImpl: f1, pause: async () => {} }).tick();
+    expect(JSON.parse(f1.mock.calls[1][1].body).waiting).toBeFalsy();
+
+    const signIn = fakeChrome({ tabUrl: "https://www.linkedin.com/checkpoint/lg/login" });
+    signIn.chrome.tabs.get = async () => ({ id: 7, status: "complete", url: "https://www.linkedin.com/checkpoint/lg/login" });
+    const f2 = vi.fn().mockResolvedValueOnce(response(200, { job: dmJob })).mockResolvedValue(response(200, {}));
+    await createRunner({ chrome: signIn.chrome, fetchImpl: f2, pause: async () => {} }).tick();
+    expect(JSON.parse(f2.mock.calls[1][1].body)).toMatchObject({ ok: false, error: expect.stringMatching(/^CHECKPOINT/) });
+    expect(JSON.parse(f2.mock.calls[1][1].body).waiting).toBeFalsy();
   });
 });

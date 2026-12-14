@@ -1,11 +1,14 @@
 ## Current Status
-**Last Updated**: 2026-12-10
-**Last Agent Session**: Switched the search to harvestapi, with a free filter and a Haiku gate before Opus. Before that: the Telegram bot, the hourly cycle, `/profile` voice, Claude pacing. **The bot was STARTED on 2026-12-10** at the user's request, on the free Apify plan. Since 08:36 UTC it searches every 3 hours by relevance over the last 24 hours (see `search-cycle.md`, "Query test"). It runs on the user's laptop from this session, so it stops if the laptop or the session closes.
-**Test Suite Status**: pass. `npm test`: 209/209 across 29 files; `npm run typecheck`: clean.
+**Last Updated**: 2026-12-14
+**Last Agent Session**: Expanded the default buyer searches from eight to 100 and deployed the query file to GCP. Regular runs remain every 30 minutes and discovery covers 24 hours every six hours. Routine summaries stay quiet. Use `/status` and `/prospects` on demand.
+**Test Suite Status**: 238/238 pass, tsc clean (2026-12-14)
 
 ## In Progress
+- [ ] **Reload the Chrome extension (0.2.1)** on the user's laptop and on the employee's PC (new `dist/Acceleret-LinkedIn-Sender.zip`). This is the DM fix, ISSUE-009. DM jobs 10, 13 and 16 are re-queued, due from 2026-12-14 05:42 UTC.
+- [ ] **Apify credit**: $9.51 of $10 used on 2026-12-14 (the cycle resets 2027-01-08). Searches stop at $9.75 until the user raises the plan or limit; at 100 queries, spend is about $5–6 a day.
+- [ ] Commit and push everything: the 2026-12-10 GCP move, ChatGPT's 12–13 Dec work, and the 14 Dec DM fix. It is all uncommitted.
 - [x] Telegram bot: lead cards with Approve / Don't respond / Edit and the Claude rewrite loop (see `telegram.md`)
-- [x] Automatic search cycle, hourly, plus `/search` (see `search-cycle.md`)
+- [x] Scheduled searches, manual `/search`, quiet reporting and manual prospects (see `search-cycle.md` and `telegram.md`)
 - [x] `/profile` voice learning (see `sender-voice.md`). Next: the user runs `/profile` on the sending account after the switch on 2026-12-10
 - [x] harvestapi + free filter + Haiku gate + Opus (2026-12-09; see `search-cycle.md`)
 - [x] Bot started 2026-12-10, free Apify plan (0.93 of 5 USD used by 08:40 UTC; about 1.60 USD a day at most).
@@ -14,11 +17,12 @@
 - [ ] **The user installs the extension** (Load unpacked `extension/`), then does a dry run on the next approved lead. After that: dry run off and `/resume`. Watch the first real sends.
 - [x] Automatic DM after acceptance (2026-12-10; see `chrome-sender.md`).
 - [ ] Later: read replies from the LinkedIn inbox for the rating engine (same extension).
-- [ ] Move the bot off the laptop (GCP) so it runs when the laptop is off.
+- [x] Moved to GCP (2026-12-10). Handover to an employee on 2026-12-11; see `docs/operator-guide.md`.
+- [ ] Employee setup: Telegram group (set `TELEGRAM_CHAT_ID` to the group id on the server and restart), and the extension from `dist/Acceleret-LinkedIn-Sender.zip` in the Chrome that is logged into the user's LinkedIn.
 - [ ] Reply-based rating engine (see `decisions.md`): log outcomes, check drafts for AI-sounding text, and feed the best and worst past messages back into the drafter
 - [ ] Nightly database backup sent to the user's Telegram (the dataset lives in the SQLite file)
 - [ ] Join reply outcomes to `claude_calls` on `subject_id` once that table exists (decisions are already in `lead_events`)
-- [ ] Deploy to GCP (Docker on a small VM) before ~2026-12-27, then move hosts (see `decisions.md`)
+- [ ] GCP credits: check billing before they run out (around 2026-12-27?) and decide whether to keep paying or move hosts.
 
 ## Blocked On
 - Nothing technical. All keys are in `.env` (Claude, Apify, Telegram bot @Linkedinkabot, chat id).
@@ -38,9 +42,9 @@
 Dropped: **night mode** (auto-approve 00:00–10:00). Without an automatic sender, approving does nothing, so it had no effect. The user agreed on 2026-12-09.
 
 ## Next Steps (for the next agent session)
-1. When the user says start: confirm the Apify plan, run `npm run bot`, and check the first cycles' Telegram funnel and the Apify/Claude spend.
+1. Compare unique posts, fully scored requirements and approved leads over several days. Check GCP logs or `/status`. Do not start another poller locally.
 2. The rating engine: an outcome table, a Telegram "they replied" flow, and the AI-tone check before drafts are sent.
-3. Docker plus the GCP deployment.
+3. Verify end-to-end Telegram command delivery during normal operator use.
 
 ## Do Not Touch
 - `src/claude/spend-cap.ts` cap semantics: the user set the $160 limit. Pacing lives separately in `src/claude/pacing.ts`.

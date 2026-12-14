@@ -5,21 +5,60 @@ import { CycleScheduler } from "./scheduler.js";
 function setup(everyHours = 8) {
   let now = new Date("2026-12-09T12:00:00Z");
   const runs: string[] = [];
+  const triggers: string[] = [];
   let release: () => void = () => {};
   const state = new AppState(openDb(":memory:"));
   const scheduler = new CycleScheduler(
-    async (after) => {
+    async (after, trigger) => {
       runs.push(after);
+      triggers.push(trigger);
       await new Promise<void>((r) => (release = r));
     },
     state,
     everyHours,
     () => now,
   );
-  return { scheduler, runs, state, advance: (h: number) => (now = new Date(now.getTime() + h * 3_600_000)), release: () => release() };
+  return { scheduler, runs, triggers, state, advance: (h: number) => (now = new Date(now.getTime() + h * 3_600_000)), release: () => release() };
 }
 
 describe("CycleScheduler", () => {
+  it("identifies manual searches separately from scheduled ones", async () => {
+    const s = setup();
+    const first = s.scheduler.tick();
+    s.release();
+    await first;
+    const manual = s.scheduler.runNow();
+    s.release();
+    await manual;
+    expect(s.triggers).toEqual(["scheduled", "manual"]);
+  });
+
+  it("checks the past day every six hours without delaying the fresh search or overlapping it", async () => {
+    const s = setup(0.5);
+    const first = s.scheduler.tick(true);
+    expect(await s.scheduler.tick(true)).toBe(false);
+    s.release();
+    await first;
+    s.advance(0.25);
+    const wide = s.scheduler.tick(true);
+    expect(s.scheduler.isRunning()).toBe(true);
+    expect(await s.scheduler.runNow()).toBe(false);
+    s.release();
+    await wide;
+    expect(s.runs[1]).toBe("2026-12-08T12:15:00.000Z");
+    expect(await s.scheduler.tick(true)).toBe(false);
+    s.advance(0.25);
+    const fresh = s.scheduler.tick(true);
+    s.release();
+    await fresh;
+    expect(s.runs[2]).toBe("2026-12-09T11:55:00.000Z");
+    expect(s.triggers).toEqual(["scheduled", "discovery", "scheduled"]);
+    const restarted = new CycleScheduler(async () => {}, s.state, 10, () => new Date("2026-12-09T18:14:00Z"));
+    expect(await restarted.tick(true)).toBe(false);
+    const later = new CycleScheduler(async () => {}, s.state, 10, () => new Date("2026-12-09T18:15:00Z"));
+    expect(await later.tick(true)).toBe(true);
+  });
+
   it("runs at once the first time, fetching posts from the last two hours", async () => {
     const { scheduler, runs, release } = setup();
     const p = scheduler.tick();

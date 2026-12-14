@@ -121,3 +121,47 @@
 - Claude driving Chrome on request: needs a chat go-ahead for every send.
 - Stealth or anti-detection techniques: refused by Claude, because their only purpose is deceiving LinkedIn's checks.
 **Consequences**: Sending works only while the laptop is on with Chrome open. DMs stay manual until a later step automates them for accepted connections. Selectors are written against accessible labels and need maintenance when LinkedIn's layout changes.
+
+## Decision: Run the bot on a GCP VM; sending runs in Chrome on the operator's PC
+**Date**: 2026-12-10
+**Status**: Accepted (the user: "nothing should depend on u or my pc"; chose the Acceleret GCP account and "Employee's computer" for sending)
+**Context**: The bot ran inside a Claude session on the user's laptop and stopped whenever the session or the laptop stopped. The user is handing day-to-day operation to an employee.
+**Decision**:
+- A dedicated GCP project `acceleret-linkedin-bot` with an e2-small Debian VM in Mumbai and a static IP.
+- systemd runs the bot (restart always); Caddy gives HTTPS via sslip.io (no domain needed).
+- A daily disk snapshot is taken, kept 14 days.
+- The Chrome extension on the employee's PC, logged into the user's LinkedIn, polls the server over HTTPS with the shared token.
+**Alternatives Considered**:
+- Chrome on the VM: always on, but LinkedIn sees the account used from a data centre, and nobody is there to answer verification prompts.
+- Manual sending: no automation.
+- Docker: unnecessary for one small Node process.
+- Cloud Run: needs an always-on process plus a persistent SQLite disk, which suits a VM better.
+**Consequences**:
+- Sending only happens while the employee's Chrome is open (approved items queue meanwhile).
+- The sender API is now reachable from the internet, guarded by the token, refusal of web-page origins, and HTTPS.
+- Deploys go through `deploy/deploy.ps1`.
+- The laptop must not run the bot any more.
+
+## Decision: Separate search reports and manual prospects from lead alerts
+**Date**: 2026-12-13
+**Status**: Accepted
+**Context**: The live bot processed 196 new posts and eight full scores in a 24-hour sample with no leads. Seven of nine historical approvals were first seen over two hours after posting. The owner wanted fewer interruptions and better coverage.
+**Decision**: Keep the regular half-hour checks. Add a separately scheduled relevance search every six hours over the past day, capped at 20 rows per query. Show routine reports on demand and warn once per ongoing issue. Keep automatic thresholds unchanged. Offer recent borderline projects on demand via `/prospects`.
+**Alternatives Considered**: Wider windows every half hour repeatedly fetch many of the same posts. Lower automatic thresholds would push weak or indirect requests into Telegram.
+**Consequences**: The extra searches consume Apify credit. The stored post ID prevents repeat scoring. Manual prospects need human verification and have no send action. The existing monthly cap and approval flow stay in effect.
+
+## Decision: Fully assess explicit freelance project budgets
+**Date**: 2026-12-13
+**Status**: Accepted
+**Context**: A cookbook website and a fixed-price app were rejected by employment keywords. The quick check asks whether the author is the buyer, which can also lose a real paid project posted by an intermediary.
+**Decision**: After free checks and normal budget controls, send software requests with concrete project and payment signals straight to full scoring. Show relayed paid projects at fit 5 in manual prospects. Unpriced third-party leads require 6 there. Automatic cards still require 8 for third parties.
+**Alternatives Considered**: Full scoring for every post increases costs for unrelated posts. Sending all paid listings as lead cards risks contacting job boards and listing services.
+**Consequences**: Some extra scores, with unknown client locations and intermediary risk visible for manual review. No automated contact through the shortlist.
+
+## Decision: Use all 100 default queries per search
+**Date**: 2026-12-13
+**Status**: Accepted
+**Context**: The owner requested 100 queries and prioritized coverage. The running actor's input schema accepts this list in a single request.
+**Decision**: Preserve the existing eight and add 92 distinct project requests. Send all of them for every fresh, manual and discovery search using the existing array input and duplicate checks.
+**Alternatives Considered**: Rotating subsets would leave some phrases outside a given fresh search window.
+**Consequences**: Higher potential source usage and longer searches. Explicit operator overrides, interval, post limits, approval and scoring thresholds remain unchanged.

@@ -120,7 +120,11 @@ export class ApifyClient {
       if (!TERMINAL.has(run.status)) await this.pollPause(1000);
     }
     // Even a failed or timed-out run can hold items it already collected (and was charged for), so keep them.
-    return this.api<T[]>(`/datasets/${run.defaultDatasetId}/items?clean=true`);
+    const items = await this.api<T[]>(`/datasets/${run.defaultDatasetId}/items?clean=true`);
+    if (!items.length && run.status !== "SUCCEEDED") {
+      throw new Error(`Apify run ended without results (status: ${run.status})`);
+    }
+    return items;
   }
 
   async monthlyUsage(): Promise<{ usedUsd: number; limitUsd: number }> {

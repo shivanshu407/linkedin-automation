@@ -4,13 +4,13 @@ import { loadTelegramConfig } from "../config.js";
 import { AppState } from "../db.js";
 import { ApifyClient, ApifyPostSource } from "../leads/apify.js";
 import { loadSearchConfig } from "../leads/searches.js";
-import { runCycle, summaryText } from "../pipeline.js";
 import { CycleScheduler } from "../scheduler.js";
 import { handleProfileCommand } from "../sender/refresh.js";
 import { createSendApi } from "../sending/api.js";
 import { SendQueue } from "../sending/queue.js";
 import { TelegramApi } from "./api.js";
 import { LeadBot } from "./bot.js";
+import { runSearch, searchStatus } from "./search.js";
 
 // One process: polls Telegram for taps and runs the search cycle on schedule.
 // Long polling means no domain, HTTPS or open port is needed.
@@ -24,14 +24,13 @@ const api = new TelegramApi(tgCfg.botToken);
 const source = new ApifyPostSource(apifyToken);
 
 let bot: LeadBot;
+const state = new AppState(db);
 const scheduler = new CycleScheduler(
-  async (postedSince) => {
-    console.log(`cycle starting (posts since ${postedSince})`);
-    const summary = await runCycle({ source, store, deps, sink: bot, search, postedSince });
-    console.log("cycle done:", summary);
-    await bot.notify(summaryText(summary));
+  async (postedSince, trigger) => {
+    console.log(`cycle starting (${trigger}, posts since ${postedSince})`);
+    await runSearch({ source, store, deps, sink: bot, search, postedSince }, state, trigger);
   },
-  new AppState(db),
+  state,
   search.everyHours,
   undefined,
   search.lookbackHours,
@@ -40,7 +39,7 @@ const scheduler = new CycleScheduler(
 const apify = new ApifyClient(apifyToken);
 // The Chrome sender is optional: without SENDER_API_TOKEN, Approve only sends copy-paste text.
 const senderToken = process.env.SENDER_API_TOKEN?.trim();
-const sendQueue = senderToken ? new SendQueue(db, new AppState(db)) : undefined;
+const sendQueue = senderToken ? new SendQueue(db, state) : undefined;
 bot = new LeadBot(
   api,
   store,
@@ -53,6 +52,7 @@ bot = new LeadBot(
   },
   (link) => handleProfileCommand(link, { apify, deps, senders, notify: (t) => bot.notify(t) }),
   sendQueue,
+  () => searchStatus(state, scheduler.isRunning()),
 );
 
 if (sendQueue && senderToken) {
@@ -70,7 +70,7 @@ process.on("SIGTERM", () => (stopping = true));
 void (async () => {
   while (!stopping) {
     try {
-      await scheduler.tick();
+      await scheduler.tick(search.sortBy === "relevance" && search.lookbackHours < 24);
     } catch (err) {
       console.error("scheduled cycle failed:", err);
     }

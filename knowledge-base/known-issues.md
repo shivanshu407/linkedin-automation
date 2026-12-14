@@ -70,3 +70,55 @@ Sending was paused and Sana's request re-queued (jobs 9/10) until the user reloa
 
 The restart cut a running search short: up to 13 posts were marked seen without full checking.
 **Regression Test**: `src/net.test.ts`, `src/telegram/api.test.ts`, `src/leads/apify.test.ts` › "ApifyClient resilience"
+
+## ISSUE-006: Routine searches flooded Telegram
+**Status**: Resolved
+**Severity**: Medium
+**Discovered**: 2026-12-13
+**Resolved**: 2026-12-13
+**Symptom**: An empty search produced a Telegram message every half hour.
+**Root Cause**: The same unconditional summary notification ran for scheduled and manual cycles.
+**Workaround**: Use `/status` to see the latest report.
+**Fix**: Separate triggers, persist reports, suppress repeated warnings and keep automatic lead delivery.
+**Regression Test**: `src/telegram/search.test.ts`, `src/scheduler.test.ts`, `src/telegram/bot.test.ts`.
+
+## ISSUE-007: Freelance projects dropped as employment ads
+**Status**: Resolved
+**Severity**: High
+**Discovered**: 2026-12-13
+**Resolved**: 2026-12-13
+**Symptom**: A paid WordPress build and a fixed-price mobile app were marked seen before any model checked them.
+**Root Cause**: The free filter matched "years of experience" and the phrase "full-time position" even after explicit negation. It also dropped short requests and treated "actively looking" as job hunting.
+**Workaround**: A previously seen post will not be reprocessed just because the filter changes. The two identified posts were scored once through the normal capped scorer, preserving their existing records.
+**Fix**: Narrowed the employment and brevity checks. Projects with explicit payment terms can go straight to full scoring. Both recovered posts were classified as third-party requirements with fit 5 and unknown location.
+**Regression Test**: `src/leads/prefilter.test.ts`, `src/pipeline.test.ts`, `src/leads/store.test.ts`.
+
+## ISSUE-008: Empty failed searches looked successful
+**Status**: Resolved
+**Severity**: Medium
+**Discovered**: 2026-12-13
+**Resolved**: 2026-12-13
+**Symptom**: A failed Apify run with zero rows could appear as a successful empty search.
+**Root Cause**: The client returned the dataset regardless of final run status.
+**Workaround**: Inspect the actor run status for past searches.
+**Fix**: Raise a search error when a non-success run has no items. Keep usable partial results.
+**Regression Test**: `src/leads/apify.test.ts` and `src/telegram/search.test.ts`.
+
+## ISSUE-009: Automatic DMs lost when Chrome had no open window
+**Status**: Resolved
+**Severity**: High
+**Discovered**: 2026-12-14
+**Resolved**: 2026-12-14
+**Symptom**: Every automatic DM that came due failed with "Extension error: No current window" and was never sent. This hit jobs 10, 13 and 16 (Sana Altaf, Ellie Rojas, Ari Bhakti Subagja) on 2026-12-11.
+**Root Cause**: Chrome keeps running in the background with every window closed. In that state `chrome.tabs.create` throws "No current window", and the runner reported the throw as a hard failure. A DM is due hours after approval, so it usually ran while no window was open.
+**Workaround**: None needed after the fix. Before it, keep a Chrome window open.
+**Fix**: `extension/runner.js` (manifest 0.2.1).
+- If `tabs.create` fails with "No current window", the runner opens its own minimised window and closes it afterwards.
+- A DM that fails before anything is typed is reported as `waiting`, so the bot rechecks it later instead of failing it. Sign-in or verification pages still fail and pause sending.
+- The three lost DMs were re-queued on the server; the database was backed up first, to `app.db.before-dm-requeue-20261214T051250`.
+
+**Regression Test**: `src/extension/runner.test.js` covers three cases:
+- "opens its own minimised window when Chrome has no window open…";
+- "retries a DM later instead of losing it…";
+- "still fails a DM when sending itself goes wrong or LinkedIn asks to sign in".
+

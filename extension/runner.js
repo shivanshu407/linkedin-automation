@@ -47,9 +47,22 @@ export function createRunner({ chrome, fetchImpl = (...a) => fetch(...a), now = 
    */
   async function perform(job, dryRun) {
     let tabId;
+    let windowId; // set when we had to open our own (minimised) window
+    // Chrome can keep running with every window closed; tabs.create then fails with "No current window"
+    // (three DMs were lost to this on 2026-12-11). Open a minimised window of our own instead.
+    const openTab = async (url) => {
+      try {
+        return (await chrome.tabs.create({ url, active: false })).id;
+      } catch (e) {
+        if (!/no current window/i.test(String(e?.message ?? e))) throw e;
+        const w = await chrome.windows.create({ url, focused: false, state: "minimized" });
+        windowId = w.id;
+        return w.tabs[0].id;
+      }
+    };
     const visit = async (url, payload) => {
       if (tabId === undefined) {
-        tabId = (await chrome.tabs.create({ url, active: false })).id;
+        tabId = await openTab(url);
       } else {
         const before = (await chrome.tabs.get(tabId)).url;
         await chrome.tabs.update(tabId, { url });
@@ -71,21 +84,29 @@ export function createRunner({ chrome, fetchImpl = (...a) => fetch(...a), now = 
       });
       return res?.result ?? { ok: false, error: "The page script returned nothing" };
     };
+    // A DM problem before anything is typed (page didn't load, list unreadable, extension hiccup) is retried
+    // at the next acceptance check instead of losing the DM. Sign-in/verification pages still fail, so the
+    // bot pauses all sending.
+    let typing = false;
+    const retryLater = (r) => (r.ok || /^CHECKPOINT\b/.test(r.error || "") || typing ? r : { ...r, waiting: true });
     try {
       if (job.kind !== "dm") return await visit(job.targetUrl, { kind: job.kind, text: job.text });
       const slug = (/\/in\/([^/?#]+)/.exec(job.targetUrl) || [])[1];
       if (!slug) return { ok: false, error: "BAD_TARGET: not a LinkedIn profile link" };
       const check = await visit(CONNECTIONS_URL, { kind: "connected", slug });
-      if (!check.ok) return check;
+      if (!check.ok) return retryLater(check);
       if (!check.connected) return { ok: false, waiting: true, error: "NOT_CONNECTED: they haven't accepted yet" };
       const prep = await visit(job.targetUrl, { kind: "dm_prepare" });
-      if (!prep.ok) return prep;
+      if (!prep.ok) return retryLater(prep);
       if (!COMPOSE_URL.test(prep.composeUrl || "")) return { ok: false, error: "BAD_TARGET: unexpected Message link" };
+      typing = true;
       return await visit(prep.composeUrl, { kind: "dm", text: job.text });
     } catch (e) {
-      return { ok: false, error: `Extension error: ${e?.message ?? e}` };
+      const failed = { ok: false, error: `Extension error: ${e?.message ?? e}` };
+      return job.kind === "dm" ? retryLater(failed) : failed;
     } finally {
-      if (tabId !== undefined) await chrome.tabs.remove(tabId).catch(() => {});
+      if (windowId !== undefined) await chrome.windows.remove(windowId).catch(() => {});
+      else if (tabId !== undefined) await chrome.tabs.remove(tabId).catch(() => {});
     }
   }
 

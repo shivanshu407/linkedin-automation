@@ -1,34 +1,34 @@
 # Search cycle: Apify → free filter → Haiku gate → Opus → Telegram
 
 ## What it does
-Every 30 minutes (the user's choice, restated on 2026-12-10: "every 30 min"; it briefly ran every 3 hours after the query test), the bot runs one cycle:
+The service checks fresh posts every 30 minutes. Every six hours it also searches a full day by relevance, so posts that appear late can be found. Both searches use the same pipeline.
 1. Asks Apify how much of this month's credit is used. If usage is within $0.25 of the plan limit, it skips the cycle.
-2. Runs one harvestapi LinkedIn post search over all queries, **sorted by relevance**, top **100 per query**, covering posts since 5 minutes before the last run started (`lookbackHours` 0.5 is the minimum window). Each post is paid for about once.
+2. Runs one harvestapi search across the configured queries. Regular runs request up to 100 results per query since five minutes before the last regular or manual start, with a 30-minute minimum window. The wider search requests up to 20 per query over 24 hours or the configured maximum if lower.
 3. Drops posts already seen, whether in an earlier cycle (`posts` table) or earlier in this batch.
 4. **Free filter** (`src/leads/prefilter.ts`) drops job ads, people looking for work, posts by recruiters (judged by headline) and posts with no sign anyone wants to buy anything. These are saved as seen, at no cost.
 5. **Claude budget pacing** check (see below).
-6. **Haiku 5.5 gate** (`src/claude/gate.ts`) answers yes or no: does the author want to pay an outside developer, agency or freelancer to build software? About $0.0001 per post. Unclear cases pass.
-7. **Opus 5.5** scores the "yes" posts in full (`scorer.ts`). Those that pass `qualifies()` get a draft in the sender's voice, are stored as a lead and are sent as a card.
-8. Sends a summary, for example "🔎 Search done: 20 posts found, 15 new, 1 lead for you. Filtered out: 9 by keywords, 4 by the quick check, 1 after full scoring."
+6. **Haiku 5.5 gate** (`src/claude/gate.ts`) checks for buyer intent. Requests passing the free checks with software, project and fixed-price or explicit budget signals (`hasProjectBudget`) go directly to full scoring. A third party can advertise a real project even if the author is not the buyer.
+7. **Opus 5.5** scores the gate positives and those paid requests in full (`scorer.ts`). Those that pass `qualifies()` get a draft in the sender's voice, are stored as a lead and are sent as a card.
+8. Stores the latest report for `/status`. Scheduled runs send cards and warnings only. Manual `/search` also sends the summary. See `telegram.md` for warning suppression and owner access.
 
-`/search` in Telegram runs a cycle immediately.
+The wider search runs when relevance sorting is active and the configured minimum lookback is under 24 hours. Regular runs have priority. The first eligible scheduler tick after deployment runs discovery if no prior discovery timestamp exists.
 
 ## How it is structured
 - `src/leads/apify.ts`:
   - `ApifyClient.runActor()` starts a run, waits for it to finish and reads the dataset; `monthlyUsage()` reads this month's usage.
   - `ApifyPostSource` runs `harvestapi~linkedin-post-search` with `searchQueries`, `maxPosts` per query, `sortBy` (from the config), `profileScraperMode: short` and `postedLimitDate` (an exact ISO time).
   - `toPost()` maps rows to posts. `author.info` is the headline for people, and the follower count for company pages.
-- `src/leads/searches.ts`: `DEFAULT_QUERIES` are the 5 query styles that found the most buyers in the 2026-12-10 test. `loadSearchConfig()` reads the overrides `SEARCH_QUERIES` (separated by `|`), `SEARCH_POSTS_PER_QUERY` (default 20), `SEARCH_EVERY_HOURS` (3), `SEARCH_SORT` (`relevance` or `date`), `SEARCH_LOOKBACK_HOURS` (24) and `APIFY_RESERVE_USD`.
-- `src/leads/prefilter.ts`: the free filter.
+- `src/leads/searches.ts` defines 100 distinct queries in ten groups. The original eight remain first. The additions cover websites, commerce, mobile apps, SaaS, business systems, integrations, AI, industry-specific builds, outsourcing and maintenance. Fresh, manual and discovery searches pass the full list to one actor run each.
+- A nonempty `SEARCH_QUERIES` override (separated by `|`) replaces the default list. Other settings include `SEARCH_POSTS_PER_QUERY` (100), `SEARCH_EVERY_HOURS` (0.5), `SEARCH_SORT` (`relevance` or `date`), `SEARCH_LOOKBACK_HOURS` (0.5) and `APIFY_RESERVE_USD` (0.25).
+- `src/leads/prefilter.ts` normalizes typography and whitespace for matching. A post under 40 characters can pass if it names a software need and has a buyer signal. Procurement and outsourcing terms count. "Actively looking" and "years of experience" alone no longer imply job hunting or employment. Existing posts remain deduplicated, including those previously rejected.
 - `src/claude/gate.ts`: the Haiku gate (`GATE_MODEL` in `structured-call.ts`). Its calls are logged as purpose `gate`.
 - `src/pipeline.ts`: `runCycle()` and `summaryText()`.
-- `src/scheduler.ts`: `CycleScheduler` passes `postedSince()`, stores `last_cycle_at` in `app_state`, and never runs two cycles at once.
+- `src/scheduler.ts` maintains separate start times in `app_state` (`last_cycle_at` and `last_discovery_at`) with one shared lock. Discovery never advances the regular search window. A long cycle may delay the next one.
 - `src/telegram/run.ts`: one process that polls Telegram and checks once a minute whether a cycle is due.
 
 ## Budget sizing (defaults)
-- **Apify:** the user said on 2026-12-10 "don't worry about apify credits at all" and "take top 100". The ceiling is 5 × 100 × 48 = 24,000 posts a day (about 48 USD), though 35-minute windows usually hold far fewer. Plan limit at the time: 10 USD. The reserve check stops searches cleanly when credit runs out, and Telegram says so.
+- **Apify** can bill repeat appearances before local deduplication. The 100 queries request up to 10,000 rows on a fresh run or 2,000 on discovery. These are theoretical maxima. The reserve is checked before the run and cannot bound the exact charge of an in-progress run.
 - **Claude:** more posts reach the Haiku gate (about 0.0001 USD each). Pacing still keeps automatic Claude spend inside the 160 USD cap.
-- **Claude:** the Haiku gate costs about $0.0001 a post, so about $3 a month at full volume. Opus scoring (about $0.005 each) and drafting only run on gate "yes" posts. Pacing caps automatic spending at an even share of $160 plus $10.
 
 ## Claude budget pacing
 `src/claude/pacing.ts`: automatic Claude spending may only reach an even share of the monthly cap so far, plus $10. Past that, the cycle stops with "Claude budget pacing" in its summary. User-requested rewrites aren't paced. This is separate from the hard cap in `spend-cap.ts`.
@@ -36,7 +36,7 @@ Every 30 minutes (the user's choice, restated on 2026-12-10: "every 30 min"; it 
 ## Conventions and rules
 - Posts are saved as seen before any paid call. A post the cap blocks before it gets a verdict (a gate "no" or an Opus score) is un-marked (`forgetUnscoredPost`), so a later cycle can still score it.
 - Server-side refusal fallbacks are only sent for Opus and Sonnet 5.5. Haiku 5.5 doesn't support them.
-- Even a failed or timed-out Apify run's results are kept, because Apify already charged for them.
+- Partial results from a failed or timed-out Apify run are kept. With zero rows and a non-success status the client raises an error so an outage cannot masquerade as an empty search.
 
 ## Known gotchas
 - `ApifyLimitError` detection (HTTP 402, or an error type about usage, limits or credit) is **assumed**, not yet observed. The pre-cycle usage check is the main guard.
@@ -78,12 +78,17 @@ A scored post becomes a lead when all of these hold:
 
 Recruiters, job seekers and vendors never qualify. `outside_india` is still scored and stored, but no longer required. Re-applied to the 39 already-scored posts, the new rule added exactly 3 leads (the US RFP, the UK build and the transport management system) and nothing else.
 
+## On-demand prospects
+`/prospects` is read-only. `src/leads/store.ts` selects the most recent full non-null score per post from `claude_calls`, excludes every post already in `leads`, checks LinkedIn post URLs and collapses repeated text. It uses the last 72 hours of publication dates, falling back to first-seen time if missing. Newest first, up to five. The screen cannot recover posts dropped before scoring.
+
+`isProspect()` uses the same requirement, software, geography and poster rules as `qualifies()`, with minimum fit 5 for clients and agencies or 6 for other sources (5 for a concrete project with explicit payment terms). Only the existing higher thresholds can trigger automatic cards. A country can be unknown and the posting may have closed. Check the original before responding.
+
 ## How it is tested
 - `src/leads/apify.test.ts`: row mapping, the exact actor input including `postedLimitDate`, the 24h fallback, keeping partial results, the limit error, usage.
-- `src/leads/searches.test.ts`: defaults fit the ~$29 plan, `NOT hiring` present, env overrides, invalid values.
+- `src/leads/searches.test.ts` covers 100 normalized unique queries, balanced quotes, query intent, defaults, overrides and invalid values. `src/leads/apify.test.ts` checks the full list reaches the actor input at both per-query limits using fake HTTP responses.
 - `src/leads/prefilter.test.ts`: buyers pass; job ads, job seekers, recruiters and posts with no buyer signal are dropped.
 - `src/claude/gate.test.ts`: Haiku at low effort, no fallback params, logged as `gate`, priced at Haiku rates.
 - `src/pipeline.test.ts`: the full flow with the model order checked; a gate "no" never reaches Opus; the free filter makes no paid call; duplicates; the Apify reserve and limit; the Claude cap keeping posts scorable; pacing; the summary funnel.
-- `src/scheduler.test.ts`: first run 2h back, the interval, restarts, the 5-minute overlap, no overlapping cycles.
+- `src/scheduler.test.ts` checks the two clocks, triggers and shared lock. `src/telegram/search.test.ts` runs the pipeline with fake services to check discovery caps, deduplication, alerts and manual summaries. Run `npm test -- src/scheduler.test.ts src/telegram/search.test.ts src/leads src/pipeline.test.ts`. Unit tests cannot establish buyer yield.
 
 Related: `telegram.md`, `claude-api.md`, `sender-voice.md`, `dataset.md`, `research.md`.

@@ -64,6 +64,19 @@ function setup(claude: FakeResponse[], source: FakeSource, capUsd = 160, now = n
 }
 
 describe("runCycle", () => {
+  it("fully scores budgeted freelance builds without letting a quick rejection hide them", async () => {
+    const source = new FakeSource([
+      post("site", "Seeking freelancers with 4+ years of experience for a WordPress site. Estimated budget of $1,000–$1,500."),
+      post("app", "Looking for a freelance mobile developer for a fixed-price project, not a full-time position."),
+      post("job", "Full-time position. Looking for a developer to join our team. Project budget $60k."),
+    ]);
+    const { run, db, sink } = setup([good, draft, weak], source);
+    expect(await run()).toMatchObject({ scored: 2, filtered: 1, gated: 0, leads: 1 });
+    expect(readDataset(db, "gate")).toHaveLength(0);
+    expect(readDataset(db, "score").map((c) => c.subject_id)).toEqual(["site", "app"]);
+    expect(sink.sent).toHaveLength(1);
+  });
+
   it("gates with Haiku, scores with Opus, drafts the ones that qualify, and sends them as leads", async () => {
     const source = new FakeSource([post("a"), post("b")]);
     const { run, sink, store, parse, db } = setup([yes, good, draft, yes, weak], source);

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { readDataset } from "../dataset/export.js";
+import { scorePost } from "../claude/scorer.js";
 import { sampleScore, samplePost } from "../leads/fixtures.js";
 import { LeadStore } from "../leads/store.js";
 import { memoryDeps, type FakeResponse } from "../test-helpers.js";
@@ -152,6 +153,41 @@ describe("LeadBot", () => {
 });
 
 describe("LeadBot search command", () => {
+  it("shows the owner a linked shortlist on request without creating leads, drafts or sends", async () => {
+    const { deps, db, parse } = memoryDeps({ parsed_output: { ...sampleScore, fit_score: 5, reason: "Scope <unclear>" } });
+    const tg = new FakeTelegram();
+    const store = new LeadStore(db);
+    const bot = new LeadBot(tg, store, deps, OWNER);
+    await bot.handleUpdate(text("/prospects", STRANGER));
+    expect(tg.sent).toHaveLength(0);
+    await bot.handleUpdate(text("/prospects"));
+    expect(tg.sent[0]?.text).toContain("No additional");
+    store.savePost(samplePost);
+    await scorePost(deps, samplePost);
+    await bot.handleUpdate(text("/prospects@Linkedinkabot"));
+    expect(tg.sent[1]?.text).toContain(samplePost.url);
+    expect(tg.sent[1]?.text).toContain("Scope &lt;unclear&gt;");
+    expect(tg.sent[1]?.opts).toEqual({ html: true });
+    expect(store.activityLastDay().leads).toBe(0);
+    expect(parse).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows status only to the owner, without starting a search or submitting an edit", async () => {
+    const { deps, db, parse } = memoryDeps({ parsed_output: {} });
+    const tg = new FakeTelegram();
+    const store = new LeadStore(db);
+    const id = store.createLead(samplePost, sampleScore, { comment: "c", dm: "d" });
+    store.setStatus(id, "editing");
+    const bot = new LeadBot(tg, store, deps, OWNER, undefined, undefined, undefined, () => "Last search at noon");
+    await bot.handleUpdate(text("/status", STRANGER));
+    expect(tg.sent).toHaveLength(0);
+    await bot.handleUpdate(text("/status@Linkedinkabot"));
+    expect(tg.sent[0]?.text).toContain("Last search at noon");
+    expect(tg.sent[0]?.text).toContain("1 lead");
+    expect(store.editingLead()).toBe(id);
+    expect(parse).not.toHaveBeenCalled();
+  });
+
   it("starts a search on /search and replies with what the runner says", async () => {
     const { deps, db } = memoryDeps({ parsed_output: {} });
     const tg = new FakeTelegram();
@@ -304,6 +340,16 @@ describe("LeadBot with the Chrome sender", () => {
   it("explains sending isn't set up when there's no queue", async () => {
     const { bot, tg } = setup();
     await bot.handleUpdate(text("/pause"));
+    expect(tg.sent.at(-1)!.text).toMatch(/isn't set up/);
+  });
+});
+
+describe("LeadBot in a group chat", () => {
+  it("understands commands with the bot's name appended, as Telegram sends them in groups", async () => {
+    const { bot, tg } = setup();
+    await bot.handleUpdate(text("/help@Linkedinkabot"));
+    expect(tg.sent.at(-1)!.text).toContain("I send you LinkedIn leads");
+    await bot.handleUpdate(text("/pause@Linkedinkabot"));
     expect(tg.sent.at(-1)!.text).toMatch(/isn't set up/);
   });
 });

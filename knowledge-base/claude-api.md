@@ -12,6 +12,9 @@ Two features are built on it:
 - **Scorer** (`src/claude/scorer.ts`), effort `low`. Decides whether a post is a real paid requirement from a client outside India, and gives it a fit score from 0 to 10. `qualifies()` decides whether the post goes on to drafting.
 - **Drafter** (`src/claude/drafter.ts`), effort `high`. Writes a public comment (max 60 words) and a DM (max 120 words) for the user to review and send.
 
+## Buyer screening
+Most posts that pass the free checks first go to Haiku for a buyer verdict. As of 2026-12-13, requests with explicit payment and project signals go straight to Opus through the same pacing, cap and dataset log. The scorer distinguishes a specific paid project relayed by an intermediary from a generic promotion. `isProspect()` is for manual review only. See `search-cycle.md` for thresholds and `src/pipeline.test.ts` for the two model paths.
+
 ## Spend cap
 - The limit is read by `loadConfig()` (`src/config.ts`) from `CLAUDE_MONTHLY_CAP_USD`: default 160, set by the user on 2026-12-09. A bad value stops the app rather than letting it run uncapped. Months are UTC calendar months.
 - Before each call, the cap check adds the call's **worst case** (all input written to cache plus a full `max_tokens` of output) to this month's spend. If the total would pass the cap, it throws `SpendCapReachedError` and Claude is never called.

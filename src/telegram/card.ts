@@ -1,5 +1,5 @@
 import type { InlineButton } from "./api.js";
-import type { Lead } from "../leads/store.js";
+import type { Lead, Prospect } from "../leads/store.js";
 
 const CATEGORY_LABEL: Record<string, string> = {
   crm_or_internal_tool: "CRM / internal tool",
@@ -24,6 +24,28 @@ export function flag(countryCode: string): string {
 }
 
 const SNIPPET_CHARS = 600;
+
+function excerpt(value: string, limit: number): string {
+  const chars = Array.from(value.replace(/\s+/g, " ").trim());
+  return escapeHtml(chars.length > limit ? chars.slice(0, limit).join("") + "…" : chars.join(""));
+}
+
+export function prospectList(items: Prospect[]): string {
+  if (!items.length) return "No additional project requests from the past 72 hours.";
+  const lines = ["<b>Possible projects · past 72 hours</b>", "Open each post to check the client and scope. These projects aren't queued."];
+  for (const { text, url, postedAt, score } of items) {
+    const date = new Date(postedAt).toLocaleDateString("en-GB", { timeZone: "Asia/Kolkata", day: "numeric", month: "short" });
+    const source = score.poster_type === "direct_client" ? "Client" : score.poster_type === "agency_partner" ? "Agency" : "Third party";
+    const country = /^[a-z]{2}$/i.test(score.client_country) ? score.client_country.toUpperCase() : "Country unknown";
+    lines.push(
+      "",
+      `<a href="${escapeHtml(url)}">${CATEGORY_LABEL[score.category]}</a> · ${date} · ${country}`,
+      `${source} · ${score.fit_score}/10 · ${excerpt(text, 160)}`,
+      `<i>${excerpt(score.reason, 240)}</i>`,
+    );
+  }
+  return lines.join("\n");
+}
 
 /** The review card for a lead: who, what, why, and the current draft. HTML formatted. */
 export function leadCardText(lead: Lead, note?: string): string {

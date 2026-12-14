@@ -1,10 +1,10 @@
 {
   "manifest_version": 3,
   "name": "Acceleret LinkedIn Sender",
-  "version": "0.1.0",
+  "version": "0.2.1",
   "description": "Posts the LinkedIn comments and connection requests you approved in Telegram, from your own logged-in Chrome.",
   "permissions": ["alarms", "storage", "scripting", "tabs"],
-  "host_permissions": ["https://www.linkedin.com/*", "http://127.0.0.1:47615/*"],
+  "host_permissions": ["https://www.linkedin.com/*", "https://34-14-213-10.sslip.io/*", "http://127.0.0.1:47615/*"],
   "background": { "service_worker": "background.js", "type": "module" },
   "action": { "default_popup": "popup.html", "default_title": "Acceleret LinkedIn Sender" }
 }

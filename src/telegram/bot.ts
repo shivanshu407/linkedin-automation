@@ -5,7 +5,7 @@ import type { LeadStore } from "../leads/store.js";
 import type { ResultInfo } from "../sending/api.js";
 import type { SendJob, SendQueue } from "../sending/queue.js";
 import type { TelegramPort, TgMessage, TgUpdate } from "./api.js";
-import { escapeHtml, leadButtons, leadCardText, parseCallback } from "./card.js";
+import { escapeHtml, leadButtons, leadCardText, parseCallback, prospectList } from "./card.js";
 
 const HELP =
   "I send you LinkedIn leads with a drafted comment and DM.\n" +
@@ -13,6 +13,8 @@ const HELP =
   "🚫 Don't respond: the lead is closed.\n" +
   "✏️ Edit: type what to change and I rewrite it.\n" +
   "/cancel stops an edit.\n" +
+  "/status shows the last search and 24-hour totals. Scheduled searches only send leads or warnings.\n" +
+  "/prospects lists recent projects worth checking by hand.\n" +
   "/search runs a LinkedIn search now instead of waiting for the schedule.\n" +
   "/profile <linkedin.com/in/... link> reads that account so drafts sound like its owner. /profile alone shows the current one.\n" +
   "When the Chrome sender is set up, ✅ Approve queues the comment and connection request instead.\n" +
@@ -34,6 +36,7 @@ export class LeadBot {
     private readonly onProfile?: (link?: string) => Promise<string>,
     /** When set, Approve queues LinkedIn actions for the Chrome sender instead of only sending copy-paste text. */
     private readonly sending?: SendQueue,
+    private readonly searchStatus?: () => string,
   ) {}
 
   async notify(text: string): Promise<void> {
@@ -117,11 +120,22 @@ export class LeadBot {
 
   private async handleMessage(msg: TgMessage): Promise<void> {
     if (!this.isOwner(msg) || !msg.text) return;
-    const text = msg.text.trim();
+    // In group chats Telegram appends the bot's name to commands ("/search@Linkedinkabot"); drop it.
+    const text = msg.text.trim().replace(/^(\/[a-z]+)@\w+/i, "$1");
     const editing = this.store.editingLead();
 
     if (text === "/start" || text === "/help") {
       await this.tg.sendMessage(this.ownerChatId, HELP);
+      return;
+    }
+    if (text === "/prospects") {
+      await this.tg.sendMessage(this.ownerChatId, prospectList(this.store.recentProspects()), { html: true });
+      return;
+    }
+    if (text === "/status") {
+      const { posts, leads } = this.store.activityLastDay();
+      const totals = `Last 24h: ${posts} new post${posts === 1 ? "" : "s"}, ${leads} lead${leads === 1 ? "" : "s"}.`;
+      await this.notify([totals, this.searchStatus?.(), "Use /prospects to check other possible projects."].filter(Boolean).join("\n"));
       return;
     }
     if (text === "/search") {

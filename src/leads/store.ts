@@ -1,9 +1,16 @@
 import type { DatabaseSync } from "node:sqlite";
 import type { Draft } from "../claude/drafter.js";
-import type { PostScore } from "../claude/scorer.js";
+import { isProspect, PostScoreSchema, type PostScore } from "../claude/scorer.js";
 import type { LinkedInPost } from "./post.js";
 
 export type LeadStatus = "pending" | "editing" | "approved" | "skipped";
+
+export interface Prospect {
+  text: string;
+  url: string;
+  postedAt: string;
+  score: PostScore;
+}
 
 export interface Lead {
   id: number;
@@ -62,6 +69,40 @@ export class LeadStore {
 
   hasPost(postId: string): boolean {
     return this.db.prepare("SELECT 1 FROM posts WHERE id = ?").get(postId) !== undefined;
+  }
+
+  activityLastDay(): { posts: number; leads: number } {
+    const since = new Date(this.now().getTime() - 86_400_000).toISOString();
+    return this.db.prepare(
+      `SELECT (SELECT COUNT(*) FROM posts WHERE first_seen >= ?) AS posts,
+              (SELECT COUNT(*) FROM leads WHERE created_at >= ?) AS leads`,
+    ).get(since, since) as { posts: number; leads: number };
+  }
+
+  /** Read the latest full verdict for recent posts that have never entered the approval queue. */
+  recentProspects(): Prospect[] {
+    const since = new Date(this.now().getTime() - 72 * 3_600_000).toISOString();
+    const rows = this.db.prepare(
+      `SELECT p.text, p.url, COALESCE(p.posted_at, p.first_seen) AS postedAt, c.output_json
+       FROM posts p JOIN claude_calls c ON c.id = (
+         SELECT MAX(id) FROM claude_calls WHERE subject_id = p.id AND purpose = 'score' AND output_json IS NOT NULL
+       )
+       WHERE julianday(COALESCE(p.posted_at, p.first_seen)) >= julianday(?)
+         AND NOT EXISTS (SELECT 1 FROM leads WHERE post_id = p.id)
+       ORDER BY julianday(postedAt) DESC, c.id DESC`,
+    ).iterate(since) as Iterable<{ text: string; url: string; postedAt: string; output_json: string }>;
+    const prospects: Prospect[] = [];
+    const seen = new Set<string>();
+    for (const { text, url, postedAt, output_json } of rows) {
+      const key = text.trim().replace(/\s+/g, " ").toLowerCase();
+      if (seen.has(key) || !/^https:\/\/(?:[a-z]+\.)?linkedin\.com\/(?:posts|feed\/update)\/[^"<>\s]+$/i.test(url)) continue;
+      const score = PostScoreSchema.safeParse(JSON.parse(output_json));
+      if (!score.success || !isProspect(score.data, text)) continue;
+      seen.add(key);
+      prospects.push({ text, url, postedAt, score: score.data });
+      if (prospects.length === 5) break;
+    }
+    return prospects;
   }
 
   /** Creates a lead for a post that qualified, with Claude's first draft as version 1. */
