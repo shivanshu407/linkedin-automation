@@ -28,7 +28,9 @@ export function createRunner({ chrome, fetchImpl = (...a) => fetch(...a), now = 
   }
 
   const call = (s, path, init = {}) =>
-    fetchImpl(s.apiUrl + path, { ...init, headers: { authorization: `Bearer ${s.token}`, "content-type": "application/json" } });
+    fetchImpl(s.apiUrl + path, { ...init, headers: {
+      authorization: `Bearer ${s.token}`, "content-type": "application/json", "x-office-sender": "1", ...init.headers,
+    } });
 
   async function waitForTab(tabId, timeoutMs) {
     const end = now() + timeoutMs;
@@ -45,9 +47,17 @@ export function createRunner({ chrome, fetchImpl = (...a) => fetch(...a), now = 
    * A DM is three: your connections list (have they accepted?), their profile (1st degree, Message link),
    * then the compose page. Not accepted yet means { waiting: true }, and the bot checks again later.
    */
-  async function perform(job, dryRun) {
+  async function perform(job, dryRun, config) {
     let tabId;
     let windowId; // set when we had to open our own (minimised) window
+    // Keep the API credentials inside the worker. Only the active job tab can ask permission to submit.
+    const requestPermit = (msg, sender, reply) => {
+      if (msg?.type !== "officePermit" || tabId === undefined || sender.tab?.id !== tabId || sender.frameId !== 0) return false;
+      call(config, `/v1/jobs/${job.id}/permit`, {
+        method: "POST", headers: { "x-office-claim": job.claim }, signal: AbortSignal.timeout(5000),
+      }).then(async (res) => reply(res.ok && (await res.json()).allowed === true)).catch(() => reply(false));
+      return true;
+    };
     // Chrome can keep running with every window closed; tabs.create then fails with "No current window"
     // (three DMs were lost to this on 2026-12-11). Open a minimised window of our own instead.
     const openTab = async (url) => {
@@ -79,8 +89,11 @@ export function createRunner({ chrome, fetchImpl = (...a) => fetch(...a), now = 
       await chrome.scripting.executeScript({ target: { tabId }, files: ["actions.js"] });
       const [res] = await chrome.scripting.executeScript({
         target: { tabId },
-        func: (j, d) => globalThis.liActions.run(j, { dryRun: d }),
-        args: [payload, dryRun],
+        func: (j, d, office) => globalThis.liActions.run(j, {
+          dryRun: d,
+          permit: office ? () => chrome.runtime.sendMessage({ type: "officePermit" }) : undefined,
+        }),
+        args: job.claim ? [payload, dryRun, true] : [payload, dryRun],
       });
       return res?.result ?? { ok: false, error: "The page script returned nothing" };
     };
@@ -89,6 +102,7 @@ export function createRunner({ chrome, fetchImpl = (...a) => fetch(...a), now = 
     // bot pauses all sending.
     let typing = false;
     const retryLater = (r) => (r.ok || /^CHECKPOINT\b/.test(r.error || "") || typing ? r : { ...r, waiting: true });
+    if (job.claim) chrome.runtime.onMessage.addListener(requestPermit);
     try {
       if (job.kind !== "dm") return await visit(job.targetUrl, { kind: job.kind, text: job.text });
       const slug = (/\/in\/([^/?#]+)/.exec(job.targetUrl) || [])[1];
@@ -105,6 +119,7 @@ export function createRunner({ chrome, fetchImpl = (...a) => fetch(...a), now = 
       const failed = { ok: false, error: `Extension error: ${e?.message ?? e}` };
       return job.kind === "dm" ? retryLater(failed) : failed;
     } finally {
+      if (job.claim) chrome.runtime.onMessage.removeListener(requestPermit);
       if (windowId !== undefined) await chrome.windows.remove(windowId).catch(() => {});
       else if (tabId !== undefined) await chrome.tabs.remove(tabId).catch(() => {});
     }
@@ -149,9 +164,15 @@ export function createRunner({ chrome, fetchImpl = (...a) => fetch(...a), now = 
 
       const { job } = await res.json();
       await setStatus({ state: `Working: ${job.kind}${s.dryRun ? " (dry run)" : ""}` });
-      const result = await perform(job, s.dryRun);
+      const result = await perform(job, s.dryRun, s);
       const report = { ok: !!result.ok, error: result.error, detail: result.detail, dryRun: s.dryRun && !!result.ok, waiting: !!result.waiting };
-      await call(s, `/v1/jobs/${job.id}/result`, { method: "POST", body: JSON.stringify(report) }).catch(() => {});
+      const response = await call(s, `/v1/jobs/${job.id}/result`, {
+        method: "POST", body: JSON.stringify(report), headers: job.claim ? { "x-office-claim": job.claim } : {},
+      }).catch(() => null);
+      if (job.claim && !response?.ok) {
+        await setStatus({ state: "Result not recorded. Check the office queue before retrying." });
+        return "failed";
+      }
       await setStatus({ state: "Waiting", lastJob: { kind: job.kind, ...report, at: now() } });
       return result.ok ? "done" : result.waiting ? "waiting" : "failed";
     }

@@ -1,5 +1,7 @@
 # Deployment: GCP server
 
+The Windows package is a separate target. Follow the [operator guide](../docs/office-pc.md) and [controller](office-controller.md). Only one Telegram poller may run. For handoff, stop GCP with automatic restart disabled, reconcile outstanding sends, and take a consistent snapshot. Preserve the latest local database and send outcomes for rollback. See [Drive backups](office-backup.md).
+
 ## What it is
 Since 2026-12-10 the bot runs on a Google Cloud VM, not on the user's laptop. The user asked that nothing depend on Claude or their PC, so an employee can take it over.
 - **On the VM:** search, Claude calls, Telegram, the send queue, the database, and the Chrome sender API over HTTPS.

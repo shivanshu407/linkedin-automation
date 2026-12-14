@@ -1,30 +1,37 @@
-import { reviseDraft } from "../claude/drafter.js";
+import { draftReply, reviseDraft } from "../claude/drafter.js";
+import { scorePost } from "../claude/scorer.js";
 import { SpendCapReachedError } from "../claude/spend-cap.js";
 import type { ClaudeDeps } from "../claude/structured-call.js";
 import type { LeadStore } from "../leads/store.js";
 import type { ResultInfo } from "../sending/api.js";
 import type { SendJob, SendQueue } from "../sending/queue.js";
 import type { TelegramPort, TgMessage, TgUpdate } from "./api.js";
-import { escapeHtml, leadButtons, leadCardText, parseCallback, prospectList } from "./card.js";
+import { escapeHtml, leadButtons, leadCardText, parseCallback, prospectButtons, prospectList } from "./card.js";
 
-const HELP =
-  "I send you LinkedIn leads with a drafted comment and DM.\n" +
-  "✅ Approve: I send the final text, ready to copy.\n" +
-  "🚫 Don't respond: the lead is closed.\n" +
-  "✏️ Edit: type what to change and I rewrite it.\n" +
-  "/cancel stops an edit.\n" +
-  "/status shows the last search and 24-hour totals. Scheduled searches only send leads or warnings.\n" +
-  "/prospects lists recent projects worth checking by hand.\n" +
-  "/search runs a LinkedIn search now instead of waiting for the schedule.\n" +
-  "/profile <linkedin.com/in/... link> reads that account so drafts sound like its owner. /profile alone shows the current one.\n" +
-  "When the Chrome sender is set up, ✅ Approve queues the comment and connection request instead.\n" +
-  "/pause stops all sending, /resume restarts it, /queue shows what's waiting and today's counts.";
+const STOPPED = "Work is stopped. Use /resume when ready.";
+
+function help(office: boolean, sender: boolean): string {
+  return [
+    "I send you LinkedIn leads with a drafted comment and DM.",
+    sender ? "✅ Approve queues the comment, invitation and DM when eligible." : "✅ Approve gives you the final text to copy.",
+    "🚫 Don't respond closes the lead.",
+    "✏️ Edit lets you request changes. /cancel stops an edit.",
+    "/status shows the last search and 24-hour totals. Scheduled searches only send leads or warnings.",
+    office ? "/prospects lets you review, promote or dismiss opportunities." : "/prospects lists recent projects worth checking by hand.",
+    "/search requests a LinkedIn search.",
+    office ? "/profile shows the saved sender voice." : "/profile <LinkedIn link> reads the account. /profile alone shows the current one.",
+    office ? "/pause stops all work. /resume starts it again." : "/pause stops sending. /resume restarts it.",
+    "/queue shows pending actions and today's counts.",
+  ].join("\n");
+}
 
 /**
  * The Telegram side of lead review. Only the owner's chat is served; everything else is ignored.
  * Every tap and edit is logged to lead_events, so it can be joined to the dataset.
  */
 export class LeadBot {
+  private readonly promoting = new Set<number>();
+
   constructor(
     private readonly tg: TelegramPort,
     private readonly store: LeadStore,
@@ -37,6 +44,7 @@ export class LeadBot {
     /** When set, Approve queues LinkedIn actions for the Chrome sender instead of only sending copy-paste text. */
     private readonly sending?: SendQueue,
     private readonly searchStatus?: () => string,
+    private readonly controls?: { stopped(): boolean; stop(): void; start(): string },
   ) {}
 
   async notify(text: string): Promise<void> {
@@ -71,6 +79,32 @@ export class LeadBot {
       await this.tg.answerCallback(cb.id);
       return;
     }
+    const prospect = this.controls && /^(promote|dismiss|more):([1-9]\d{0,14})$/.exec(cb.data ?? "");
+    if (prospect) {
+      const id = Number(prospect[2]);
+      if (prospect[1] === "more") {
+        await this.tg.answerCallback(cb.id);
+        return this.showProspects(id);
+      }
+      if (prospect[1] === "dismiss") {
+        const ok = this.store.dismissProspect(id);
+        await this.tg.answerCallback(cb.id, ok ? "Dismissed" : "Already handled.");
+        return;
+      }
+      if (this.controls?.stopped()) return this.tg.answerCallback(cb.id, STOPPED);
+      if (this.promoting.has(id)) return this.tg.answerCallback(cb.id, "Already preparing this draft.");
+      const request = this.store.promotion(id);
+      if (!request) return this.tg.answerCallback(cb.id, "No longer available.");
+      if (request.leadId) {
+        const lead = this.store.getLead(request.leadId)!;
+        await this.tg.answerCallback(cb.id, `Already ${lead.status}.`);
+        if (lead.status === "pending" && !lead.tgMessageId) await this.promote(id, true);
+        return;
+      }
+      if (!this.store.requestPromotion(id)) return this.tg.answerCallback(cb.id, "Already handled.");
+      await this.tg.answerCallback(cb.id, "Preparing your draft for review.");
+      return this.promote(id, true);
+    }
     const parsed = parseCallback(cb.data);
     const lead = parsed && this.store.getLead(parsed.leadId);
     if (!parsed || !lead) {
@@ -81,12 +115,18 @@ export class LeadBot {
       await this.tg.answerCallback(cb.id, `Already ${lead.status}.`);
       return;
     }
+    if (parsed.action !== "skip" && this.controls?.stopped()) return this.tg.answerCallback(cb.id, STOPPED);
 
     if (parsed.action === "approve") {
-      this.store.setStatus(lead.id, "approved");
-      this.store.logEvent(lead.id, "approved", `v${lead.draft.version}`);
+      const jobs = this.store.transaction(() => {
+        this.store.setStatus(lead.id, "approved");
+        this.store.logEvent(lead.id, "approved", `v${lead.draft.version}`);
+        const queued = this.sending?.enqueueLead(lead);
+        if (queued) this.store.logEvent(lead.id, "queued", queued.map((j) => j.kind).join(","));
+        return queued;
+      });
       await this.tg.answerCallback(cb.id, "Approved");
-      if (this.sending) return this.queueLead(lead.id);
+      if (jobs) return this.showQueuedLead(lead.id, jobs);
       await this.closeCard(lead.id, "✅ <b>Approved.</b> Copy the two messages below.");
       await this.tg.sendMessage(this.ownerChatId, "💬 Comment for the post 👇", {
         buttons: [[{ text: "Open post", url: lead.post.url }]],
@@ -118,6 +158,54 @@ export class LeadBot {
     );
   }
 
+  private async showProspects(after = 0): Promise<void> {
+    if (!this.controls) {
+      await this.tg.sendMessage(this.ownerChatId, prospectList(this.store.recentProspects()), { html: true });
+      return;
+    }
+    const { items, more } = this.store.prospectPage(after);
+    const buttons = items.length ? prospectButtons(items, more) : undefined;
+    await this.tg.sendMessage(this.ownerChatId, prospectList(items), { html: true, ...(buttons ? { buttons } : {}) });
+  }
+
+  /** The local controller calls this on startup and while running, even after a lost Telegram update. */
+  async resumePromotion(): Promise<void> {
+    if (!this.controls || this.controls.stopped()) return;
+    const id = this.store.pendingPromotion();
+    if (id !== undefined) await this.promote(id, false);
+  }
+
+  private async promote(id: number, manual: boolean): Promise<void> {
+    if (this.promoting.has(id) || this.controls?.stopped()) return;
+    this.promoting.add(id);
+    try {
+      const request = this.store.promotion(id);
+      if (!request) return this.store.finishPromotion(id);
+      let leadId = request.leadId;
+      if (!leadId) {
+        const score = request.score ?? await scorePost(this.deps, request.post);
+        if (this.controls?.stopped()) return;
+        const draft = request.draft ?? await draftReply(this.deps, request.post, score);
+        leadId = this.store.createLead(request.post, score, draft);
+        this.store.logEvent(leadId, "promoted");
+      }
+      const lead = this.store.getLead(leadId)!;
+      if (!lead.tgMessageId && lead.status === "pending") {
+        if (this.controls?.stopped()) return;
+        await this.sendLead(leadId);
+      }
+      this.store.finishPromotion(id);
+    } catch (error) {
+      const capped = error instanceof SpendCapReachedError;
+      this.store.finishPromotion(id, capped ? 3_600_000 : 300_000);
+      if (manual) await this.notify(capped
+        ? "Claude budget reached. Your promotion is saved and will resume when budget is available."
+        : "Draft or delivery interrupted. Your promotion is saved for retry.");
+    } finally {
+      this.promoting.delete(id);
+    }
+  }
+
   private async handleMessage(msg: TgMessage): Promise<void> {
     if (!this.isOwner(msg) || !msg.text) return;
     // In group chats Telegram appends the bot's name to commands ("/search@Linkedinkabot"); drop it.
@@ -125,12 +213,11 @@ export class LeadBot {
     const editing = this.store.editingLead();
 
     if (text === "/start" || text === "/help") {
-      await this.tg.sendMessage(this.ownerChatId, HELP);
+      await this.notify(help(Boolean(this.controls), Boolean(this.sending)));
       return;
     }
     if (text === "/prospects") {
-      await this.tg.sendMessage(this.ownerChatId, prospectList(this.store.recentProspects()), { html: true });
-      return;
+      return this.showProspects();
     }
     if (text === "/status") {
       const { posts, leads } = this.store.activityLastDay();
@@ -139,11 +226,13 @@ export class LeadBot {
       return;
     }
     if (text === "/search") {
+      if (this.controls?.stopped()) return this.notify(STOPPED);
       await this.tg.sendMessage(this.ownerChatId, this.onSearch ? await this.onSearch() : "Search isn't set up here.");
       return;
     }
     if (text === "/profile" || text.startsWith("/profile ")) {
       const link = text.slice("/profile".length).trim() || undefined;
+      if (link && this.controls?.stopped()) return this.notify(STOPPED);
       await this.tg.sendMessage(this.ownerChatId, this.onProfile ? await this.onProfile(link) : "Profiles aren't set up here.");
       return;
     }
@@ -163,13 +252,12 @@ export class LeadBot {
       await this.tg.sendMessage(this.ownerChatId, "Nothing is waiting for edits. Tap ✏️ Edit on a lead first.");
       return;
     }
+    if (this.controls?.stopped()) return this.notify(STOPPED);
     await this.revise(editing, text);
   }
 
-  private async queueLead(leadId: number): Promise<void> {
+  private async showQueuedLead(leadId: number, jobs: SendJob[]): Promise<void> {
     const lead = this.store.getLead(leadId)!;
-    const jobs = this.sending!.enqueueLead(lead);
-    this.store.logEvent(lead.id, "queued", jobs.map((j) => j.kind).join(","));
     const label = { comment: "the comment", connect: "a connection request", dm: "the DM once they accept" } as const;
     const steps = jobs.map((j) => label[j.kind]).join(", then ");
     const noConnect = jobs.length === 1 ? " (no personal profile link, so no connection request or DM)" : "";
@@ -186,6 +274,11 @@ export class LeadBot {
   }
 
   private sendingCommand(cmd: string): string {
+    if (this.controls && cmd === "/pause") {
+      this.controls.stop();
+      return "⏸ Searches and outreach stopped. Pending work is saved.";
+    }
+    if (this.controls && cmd === "/resume") return this.controls.start();
     if (!this.sending) return "The Chrome sender isn't set up (no SENDER_API_TOKEN in .env).";
     if (cmd === "/pause") {
       this.sending.setPaused(true);
@@ -248,6 +341,7 @@ export class LeadBot {
   private async revise(leadId: number, instruction: string): Promise<void> {
     const lead = this.store.getLead(leadId)!;
     await this.tg.sendMessage(this.ownerChatId, "Rewriting…");
+    if (this.controls?.stopped()) return this.notify(STOPPED);
     try {
       const draft = await reviseDraft(this.deps, lead.post, lead.score, lead.draft, instruction);
       const version = this.store.addDraft(leadId, draft, instruction);

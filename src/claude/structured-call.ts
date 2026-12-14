@@ -15,6 +15,8 @@ const FALLBACK_MODELS = new Set(["claude-opus-5-5", "claude-sonnet-5-5"]);
 
 /** What every Claude call needs: the client, the monthly cap, and the log that keeps the data. */
 export interface ClaudeDeps {
+  /** Recheck immediately before any paid work, including Telegram edits. */
+  paused?: () => boolean;
   client: Anthropic;
   cap: SpendCap;
   log: CallLog;
@@ -57,7 +59,29 @@ export interface StructuredCallOptions<S extends z.ZodType> {
  * cost is recorded, and the full input and output are logged. Both happen for refusals and malformed
  * output too, which still bill and are useful data.
  */
+const pending = new WeakMap<ClaudeDeps, Promise<void>>();
+
 export async function structuredCall<S extends z.ZodType>(
+  deps: ClaudeDeps,
+  opts: StructuredCallOptions<S>,
+): Promise<z.infer<S>> {
+  // Serialize the office controller's spend checks through settlement, including manual requests.
+  if (!deps.paused) return performCall(deps, opts);
+  const previous = pending.get(deps);
+  let release!: () => void;
+  const turn = new Promise<void>((resolve) => { release = resolve; });
+  pending.set(deps, turn);
+  try {
+    await previous;
+    if (deps.paused()) throw new Error("Office workflow paused");
+    return await performCall(deps, opts);
+  } finally {
+    release();
+    if (pending.get(deps) === turn) pending.delete(deps);
+  }
+}
+
+async function performCall<S extends z.ZodType>(
   deps: ClaudeDeps,
   opts: StructuredCallOptions<S>,
 ): Promise<z.infer<S>> {

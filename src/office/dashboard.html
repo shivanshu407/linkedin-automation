@@ -1,0 +1,354 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>LinkedIn discovery · Acceleret</title>
+  <style nonce="__NONCE__">
+    :root { --ink:#162839; --muted:#536578; --line:#dce4e8; --green:#087258; --mint:#70f0c2; }
+    * { box-sizing:border-box }
+    [hidden] { display:none!important }
+    body { margin:0; background:#f4f7f8; color:var(--ink); font:15px/1.45 "Segoe UI",system-ui,sans-serif; font-variant-numeric:tabular-nums }
+    :is(main,header>div) { width:min(1120px,92%); margin:auto }
+    header { border-bottom:1px solid var(--line); background:white }
+    .row, .actions, .label { display:flex; align-items:center; gap:12px }
+    .row { justify-content:space-between; flex-wrap:wrap }
+    header .row { padding:16px 0 }
+    .label { font-weight:700; letter-spacing:-.04em; font-size:21px; gap:9px }
+    .label svg { width:30px; height:30px }
+    main { padding:30px 0 50px }
+    h1,h2,p,dl,dd { margin:0 }
+    h1 { font-size:clamp(25px,3vw,32px); letter-spacing:-.04em }
+    h2 { font-size:18px; letter-spacing:-.02em }
+    .small,dt,th { font-size:14px; color:var(--muted) }
+    #mode { border-radius:6px; font-size:13px; font-weight:600; color:#254488; padding:5px 10px; background:#e0eaff }
+    #mode.live { color:#06543f; background:#cdf7e7 }
+    section, aside { border:1px solid var(--line); border-radius:16px; padding:22px 24px; margin-top:18px; background:white; min-width:0 }
+    #control { background:linear-gradient(112deg,#102336 22%,#163c45); color:white; padding:25px 28px; border:0 }
+    #state { font-size:24px; font-weight:600; letter-spacing:-.03em }
+    #detail { color:#d0dde5; margin:4px 0 }
+    #control .copy { flex:1 1 400px }
+    #state:before { content:""; display:inline-block; width:10px; height:10px; background:#aac2cf; border-radius:50%; margin:0 14px 3px 4px; box-shadow:0 0 0 5px #ffffff15 }
+    #state.active:before { background:var(--mint) }
+    #state.wait:before { background:#ffd27f }
+    button { font:inherit; font-weight:600; border:1px solid #b4c4ce; color:var(--ink); background:white; padding:9px 16px; cursor:pointer; border-radius:9px }
+    button:enabled:hover { filter:brightness(.93) }
+    button:disabled { opacity:.52; cursor:default }
+    a { color:#125c9c }
+    :focus-visible { outline:3px solid #2996ed; outline-offset:3px }
+    #control button { border:0; min-width:110px; font-size:16px; padding:12px 20px }
+    #control button:before { content:""; display:inline-block; width:11px; height:11px; margin-right:10px; background:currentColor; border-radius:2px }
+    #start { background:var(--mint); color:#08362d }
+    #start:before { clip-path:polygon(0 0,100% 50%,0 100%) }
+    #stop { color:#812522; background:#ffe1dc }
+    #control button:disabled { color:#cad8e0; background:#ffffff1a; opacity:.72 }
+    #control .progress { margin-top:22px; border-top:1px solid #ffffff2b; padding-top:16px; gap:6px; color:#d0dde5; font-size:14px }
+    #completed { font-size:19px; color:white }
+    progress { display:block; width:100%; height:7px; margin-top:10px; border:0; border-radius:8px; overflow:hidden; background:#e9eef1; accent-color:var(--green); --fill:var(--green) }
+    #coverage { background:#ffffff26; --fill:var(--mint) }
+    progress::-webkit-progress-bar { background:transparent }
+    progress::-webkit-progress-value { background:var(--fill); border-radius:8px }
+    progress::-moz-progress-bar { background:var(--fill) }
+    .notice { padding:13px 18px; color:#853710; background:#fff5e3; border:1px solid #efd5a8; border-radius:10px; margin-top:14px; overflow-wrap:anywhere }
+    #offline { color:#922c29; background:#ffedec; border-color:#f0c4c4 }
+    #review { border-color:#deb776 }
+    #examples article { border-top:1px solid var(--line); margin-top:12px; padding-top:12px; overflow-wrap:anywhere }
+    #examples article p { margin:4px 0 }
+    #review p { margin:5px 0 }
+    #jobs .row { border-top:1px solid var(--line); padding-top:14px; margin-top:14px }
+    #jobs .actions { flex-wrap:wrap; gap:8px }
+    #jobs button { padding:7px 12px; font-size:14px }
+    .metrics { display:grid; grid-template-columns:repeat(3,1fr); margin-top:16px }
+    .metrics div+div { padding-left:24px; border-left:1px solid var(--line) }
+    .metrics dd { font-size:32px; font-weight:600; letter-spacing:-.03em }
+    .grid { display:grid; grid-template-columns:1.7fr 1fr; column-gap:18px; align-items:start }
+    table { width:100%; border-collapse:collapse; margin-top:12px; text-align:right }
+    th,td { padding:10px 0 10px 8px; border-bottom:1px solid #e8eef1 }
+    tr:last-child td { border-bottom:0 }
+    th { font-weight:500 }
+    :is(td,th):first-child { padding-left:0; text-align:left }
+    .rate { color:var(--green); font-weight:600 }
+    #weekly { margin-top:14px; padding:12px; border-radius:8px; background:#edf8f5; color:#185849 }
+    #legend { margin-top:10px }
+    .empty { margin-top:14px; padding:24px 14px; background:#f4f7f8; text-align:center; border-radius:9px }
+    aside dl { margin-top:12px }
+    aside dl+dl, .spend { border-top:1px solid var(--line); padding-top:12px; margin-top:12px }
+    aside .row { padding:5px 0; gap:6px }
+    aside dd { font-weight:600; font-size:14px }
+    .on { color:var(--green) }
+    .off { color:#945110 }
+    #backup { margin-top:5px; font-size:14px; overflow-wrap:anywhere }
+    @media (max-width:800px) {
+      .grid { grid-template-columns:1fr }
+      main { padding:18px 0 34px }
+      section, aside, #control { padding:18px }
+      #control .actions { width:100% }
+      #control button { flex:1; min-width:0; padding-inline:8px }
+      .metrics div+div { padding-left:12px }
+    }
+    @media (max-width:480px) {
+      #updated { font-size:12px }
+      .label { font-size:18px }
+      .metrics { gap:8px }
+      .metrics dt { font-size:13px; min-height:3em }
+      .metrics dd { font-size:24px }
+      table,th { font-size:12px }
+      td:first-child { overflow-wrap:anywhere }
+      th,td { padding-left:4px }
+      #categories th, #categories td { text-align:left; padding:4px 0 }
+      #categories tr { display:grid; grid-template-columns:repeat(4,1fr); border-bottom:1px solid var(--line); padding:5px 0 }
+      #categories tr>* { border:0 }
+      #categories tr>:first-child { grid-column:1 / -1; font-weight:600 }
+      #categories thead tr>:first-child { display:none }
+      #categories :is(thead,tbody) { display:block }
+    }
+  </style>
+</head>
+<body>
+  <header><div class="row">
+    <span class="label"><svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="9" fill="#123347"/><path fill="#70f0c2" d="M5 25 14 7h5l-9 18z"/><path fill="#fff" d="m16 19 3-6 7 12h-6z"/></svg>Acceleret</span>
+    <span id="updated" class="small">Connecting to office PC…</span>
+  </div></header>
+  <main>
+    <div class="row"><h1>LinkedIn discovery</h1><span id="mode" hidden></span></div>
+    <p id="offline" role="alert" class="notice" hidden></p>
+    <section id="control" aria-labelledby="state">
+      <div class="row">
+        <div class="copy" role="status"><h2 id="state">Connecting…</h2><p id="detail"></p></div>
+        <div class="actions"><button id="start" disabled>Start</button><button id="stop" disabled>Stop</button></div>
+      </div>
+      <div class="row progress">
+        <span><strong id="completed">—</strong> searches completed</span>
+        <span><span id="attempts">—</span> attempts · Last 30 min</span>
+      </div>
+      <progress id="coverage" aria-label="Distinct searches completed in the last 30 minutes" value="0"></progress>
+    </section>
+    <p id="setup" hidden class="notice">In Chrome, load the discovery-extension folder. Open Acceleret Discovery and paste the key from data\office-discovery.key on this PC.</p>
+    <p id="issue" hidden class="notice" role="alert"></p>
+    <section id="review" hidden>
+      <h2>Check before retrying</h2>
+      <p class="small">These actions may have reached LinkedIn. Verify each result first. Marking an item sent lets later steps proceed.</p>
+      <div id="jobs"></div>
+    </section>
+    <section>
+      <div class="row"><h2>Discovery results</h2><span class="small">Last 24 hours</span></div>
+      <dl class="metrics">
+        <div><dt>Unique posts</dt><dd id="unique">—</dd></div>
+        <div><dt>Qualified leads</dt><dd id="leads">—</dd></div>
+        <div><dt>Prospects</dt><dd id="prospects">—</dd></div>
+      </dl>
+    </section>
+    <section id="examples" hidden>
+      <div class="row"><h2>Latest posts</h2><span class="small">Pilot · Before AI review</span></div>
+      <div id="samples"></div>
+    </section>
+    <div class="grid">
+      <section>
+        <div class="row"><h2>Search categories</h2><span class="small">Last 7 days</span></div>
+        <table id="categories" aria-label="Search category performance" hidden>
+          <thead><tr><th>Category</th><th>Searches</th><th>Posts</th><th>Approved</th><th>Per 100</th></tr></thead>
+          <tbody id="stats"></tbody>
+        </table>
+        <p id="weekly" hidden></p>
+        <p id="legend" class="small" hidden>Per 100 shows how many leads you approved for every 100 completed searches.</p>
+        <p id="empty" class="empty small">Category totals will appear after the first searches.</p>
+      </section>
+      <aside>
+        <h2>Office PC</h2>
+        <dl>
+          <div class="row"><dt>Discovery extension</dt><dd id="browser">—</dd></div>
+          <div class="row"><dt>Chrome sender</dt><dd id="sender">—</dd></div>
+          <div class="row"><dt>Telegram</dt><dd id="telegram">—</dd></div>
+        </dl>
+        <dl>
+          <div class="row"><dt>Awaiting processing</dt><dd id="backlog">—</dd></div>
+          <div class="row"><dt>Awaiting approval</dt><dd id="pending">—</dd></div>
+          <div class="row"><dt>Queued actions</dt><dd id="queued">—</dd></div>
+        </dl>
+        <div class="spend">
+          <div class="row"><span class="small">Claude · Month (UTC)</span><strong id="spent">—</strong></div>
+          <progress id="budget" aria-label="Monthly Claude spend" value="0"></progress>
+        </div>
+        <div class="spend"><span class="small">Google Drive backup</span><p id="backup">—</p></div>
+      </aside>
+    </div>
+  </main>
+  <script nonce="__NONCE__">
+  (() => {
+    const $ = id => document.getElementById(id)
+    const number = value => value.toLocaleString('en-US')
+    const money = value => value.toLocaleString('en-US', {style:'currency', currency:'USD'})
+    let current, busy = false, fetching = false, revision = 0, lastJobs, lastSample
+
+    function controls() {
+      $('start').disabled = busy || !current || current.running || (current.mode === 'live' && !current.telegram)
+      $('stop').disabled = busy || !current || !current.running
+      for (const button of $('jobs').querySelectorAll('button')) button.disabled = busy || !current
+    }
+
+    function review(held) {
+      // Keep keyboard focus on the selected action during routine polling.
+      const key = JSON.stringify(held)
+      if (key === lastJobs) return
+      lastJobs = key
+      $('review').hidden = !held.length
+      $('jobs').replaceChildren()
+      for (const job of held) {
+        const row = document.createElement('div')
+        row.className = 'row'
+        const title = document.createElement('strong')
+        title.textContent = '#' + job.id + ' · ' + job.kind + ' '
+        const match = /^https:\/\/(?:[a-z]+\.)?linkedin\.com\/(?:in|posts|feed\/update)\//i
+        if (match.test(job.targetUrl)) {
+          const link = document.createElement('a')
+          link.href = job.targetUrl
+          link.textContent = 'View on LinkedIn ↗'
+          link.rel = 'noopener noreferrer'
+          link.target = '_blank'
+          title.append(link)
+        }
+        const actions = document.createElement('div')
+        actions.className = 'actions'
+        for (const [decision, label, question] of [
+          ['sent', 'Mark sent', 'Did you verify that this action was sent? Later steps can proceed.'],
+          ['retry', 'Retry', 'Only retry if you verified this was NOT sent. Queue another attempt?'],
+          ['cancel', 'Cancel', 'Cancel the action and any steps that depend on it?']
+        ]) {
+          const button = document.createElement('button')
+          button.textContent = label
+          button.onclick = () => {
+            if (confirm('Action #' + job.id + ' · ' + question)) request('/resolve', {id:job.id, decision})
+          }
+          actions.append(button)
+        }
+        row.append(title, actions)
+        $('jobs').append(row)
+      }
+    }
+
+    function render(s) {
+      const pilot = s.mode === 'pilot'
+      const waiting = !pilot && !s.telegram
+      $('mode').hidden = false
+      $('mode').className = pilot ? '' : 'live'
+      $('mode').textContent = pilot ? 'Pilot · Discovery only' : 'Live mode'
+      const status = s.hold ? 'On hold' : !s.running ? 'Stopped' : waiting ? 'Waiting for Telegram'
+        : s.browser ? 'Running' : 'Waiting for Chrome'
+      const detail = s.hold || (pilot ? 'AI, Telegram and outreach are off during the pilot.'
+        : waiting ? 'Work stays paused until the controller checks pending commands.'
+        : s.running ? 'Stop pauses searches and outreach. Pending work is saved.'
+        : 'Start resumes discovery and approved outreach from saved progress.')
+      if ($('state').textContent !== status) $('state').textContent = status
+      $('state').className = s.hold || (s.running && (!s.browser || waiting)) ? 'wait' : s.running ? 'active' : ''
+      if ($('detail').textContent !== detail) $('detail').textContent = detail
+      $('setup').hidden = s.browser
+      const samples = pilot ? s.samples || [] : []
+      $('examples').hidden = !samples.length
+      if (JSON.stringify(samples) !== lastSample) {
+        lastSample = JSON.stringify(samples)
+        $('samples').replaceChildren()
+        for (const sample of samples) {
+          const row = document.createElement('article')
+          const source = document.createElement('a')
+          source.textContent = sample.author
+          if (/^https:\/\/www\.linkedin\.com\/(?:feed\/update\/|posts\/)/.test(sample.url)) {
+            source.href = sample.url
+            source.target = '_blank'
+            source.rel = 'noopener noreferrer'
+          }
+          const excerpt = document.createElement('p')
+          excerpt.textContent = sample.excerpt
+          row.append(source,excerpt)
+          $('samples').append(row)
+        }
+      }
+      $('issue').hidden = !s.issue || s.issue === s.hold
+      if ($('issue').textContent !== s.issue) $('issue').textContent = s.issue
+      $('completed').textContent = number(s.completed) + ' / ' + number(s.target)
+      $('coverage').max = s.target || 1
+      $('coverage').value = s.completed
+      for (const id of ['attempts','unique','leads','prospects','backlog','pending','queued']) $(id).textContent = number(s[id])
+      for (const id of ['browser','sender','telegram']) {
+        const disabled = pilot && id !== 'browser'
+        $(id).textContent = disabled ? 'Off in pilot' : s[id] ? 'Connected' : 'Waiting'
+        $(id).className = disabled ? 'small' : s[id] ? 'on' : 'off'
+      }
+      $('spent').textContent = pilot ? 'Off in pilot' : money(s.spent) + ' / ' + money(s.cap)
+      $('budget').hidden = pilot
+      $('budget').max = s.cap || 1
+      $('budget').value = s.spent
+      $('backup').textContent = s.backup || 'No backup recorded'
+      $('categories').hidden = !s.stats.length
+      $('legend').hidden = !s.stats.length
+      $('empty').hidden = !!s.stats.length
+      $('stats').replaceChildren()
+      let approvals = 0
+      for (const item of s.stats) {
+        const row = $('stats').insertRow()
+        row.insertCell().textContent = item.category.charAt(0).toUpperCase() + item.category.slice(1)
+        for (const key of ['searches','posts','approved']) row.insertCell().textContent = number(item[key])
+        const rate = row.insertCell()
+        rate.className = 'rate'
+        const per100 = 100 * item.approved / item.searches
+        rate.textContent = !item.searches ? '—' : per100 > 0 && per100 < 0.01 ? '<0.01' : per100.toFixed(2)
+        approvals += item.approved
+      }
+      $('weekly').hidden = pilot || !s.stats.length || !Number.isFinite(s.weeklySpend)
+      if (!$('weekly').hidden) {
+        $('weekly').textContent = money(s.weeklySpend) + ' spent on Claude · ' +
+          (approvals ? money(s.weeklySpend / approvals) + ' per approved lead' : 'No approvals yet')
+      }
+      review(s.held)
+      $('offline').hidden = true
+      $('updated').textContent = 'Updated ' + new Date().toLocaleTimeString()
+      current = s
+    }
+
+    async function request(path = '/status', body) {
+      const poll = path === '/status'
+      if (busy || (poll && fetching)) return
+      if (poll) fetching = true
+      else {
+        busy = true
+        revision++
+        controls()
+      }
+      // A status poll that started before Stop must never overwrite the Stop response.
+      const version = revision
+      try {
+        const options = {
+          method:poll ? 'GET' : 'POST', cache:'no-store', signal:AbortSignal.timeout(8000),
+          headers:{'X-Office-Control':'1','Content-Type':'application/json'}, body:JSON.stringify(body)
+        }
+        let response = await fetch(path, options)
+        // The controller rotates its cookie after a restart. Only a read can be replayed.
+        if (poll && response.status === 403) {
+          const refresh = await fetch('/', options)
+          if (refresh.ok) response = await fetch(path, options)
+        }
+        if (!response.ok) throw new Error()
+        const snapshot = await response.json()
+        if (version === revision) render(snapshot)
+      } catch {
+        if (version !== revision) return
+        current = undefined
+        $('state').textContent = 'Status unknown'
+        $('state').className = 'wait'
+        $('detail').textContent = 'Checking the local controller again shortly.'
+        $('offline').textContent = poll ? 'Cannot reach the office PC. Displayed figures may be out of date.'
+          : 'Could not confirm this change. Check the refreshed status before trying again.'
+        $('offline').hidden = false
+      } finally {
+        if (poll) fetching = false
+        else busy = false
+        controls()
+      }
+    }
+    $('start').onclick = () => request('/start')
+    $('stop').onclick = () => request('/stop')
+    request()
+    setInterval(() => request(), 5000)
+  })()
+  </script>
+</body>
+</html>

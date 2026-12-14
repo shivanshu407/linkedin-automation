@@ -20,8 +20,19 @@ Use `/start` or `/help` for the commands and `/cancel` to stop an edit. When the
 - Scheduled searches (fresh and 24-hour) send qualifying cards immediately. The counts go to the server log and SQLite. No routine completion message follows a card or an empty search.
 - `/status` reports the past 24 hours of distinct saved posts and created leads, including previously reviewed leads, plus the latest search outcome in IST. It works during an edit or an active search without calling Apify or Claude. A created lead can count even if card delivery failed.
 - `/search` requests a fresh search and its summary, including zero matches. An active search blocks another one.
-- `/prospects` lists up to five recent projects for manual investigation. `LeadStore.recentProspects()` uses existing scores and `prospectList()` escapes text, shows the source, date, country, fit and reason, and links to LinkedIn. There are no approval buttons, drafts, paid calls or queue writes. See `search-cycle.md` for eligibility.
+- `/prospects` quietly lists possible projects from the last 72 hours. Opening the list never calls Claude or queues outreach. The GCP runner keeps the read-only five-item view. The office runner includes controls described below.
 - `src/telegram/search.ts` saves the latest report and warning category in `app_state` under `last_search_report` and `last_search_alert`. A search exception, stopped cycle or post failure prompts a warning once until the category changes or a healthy run clears it. Raw errors stay in service logs. A failed notification leaves the previous alert state in place.
+
+## Office review and controls
+
+The final `LeadBot` constructor argument connects Telegram to the office controller. The owner can review potential opportunities five at a time with `/prospects` and **Next**. The bot uses the saved post ID behind each button, so a new search cannot change the target of an older button.
+
+1. Haiku opportunities display the post, source link and reason. A numeric rating appears only when an actual Opus score is available. Existing scored near-misses stay available. Automatically qualifying projects waiting for a draft stay out of this list.
+2. **Dismiss** hides a prospect without deleting the post. **Promote to Lead** saves the owner's request, reuses completed model calls and requests the missing score or personalised draft using the existing capped Claude path. No LinkedIn jobs are created at this stage.
+3. The owner can edit, skip or approve the usual lead card. Approval and all dependent queue entries share one SQLite transaction. A failed queue write leaves the lead pending.
+4. Office `/pause` and `/resume` use the dashboard's saved state. While paused, the bot still answers status and list requests. It blocks promotion, paid edits, approval and manual searches until work resumes. The existing GCP runner retains its sending-only pause.
+
+The `LeadStore` constructor adds the `opportunities` table to existing databases. Its numeric ID is used in callbacks. It stores the post ID, an optional Haiku reason, dismissal state and next retry time. Scored near-misses receive an ID when displayed. An interrupted promotion remains pending beyond the ordinary 72-hour window. The office runner calls `resumePromotion()` for one due request at a time. An exhausted monthly budget defers that request for an hour, other failures for five minutes. A manual retry can resume sooner. A Telegram delivery failure can be retried without redrafting. A lost delivery acknowledgment can still result in two visible cards pointing to the same lead.
 
 ## How it is structured
 - `src/telegram/api.ts`: a minimal Bot API client over `fetch` (sendMessage, editMessageText, answerCallbackQuery, getUpdates). `TelegramPort` is the interface; tests use a fake.
@@ -55,7 +66,7 @@ Tables (in `src/db.ts`):
 
 ## How it is tested
 - `src/telegram/search.test.ts` covers quiet runs, cards, manual results, failure alerts, and persisted status. `src/telegram/bot.test.ts` covers owner and group command handling during edits. `src/leads/store.test.ts` checks the rolling totals. Run via `npm test -- src/telegram src/leads/store.test.ts`. See `search-cycle.md` for timing.
-- `src/telegram/bot.test.ts`: the card and buttons; approve sends copyable text; skip; a second tap is ignored; strangers are ignored; the full edit loop with a logged `revise` call; the cap blocking a rewrite; `/cancel`; a message with no lead in edit; edit focus moving.
+- `src/telegram/bot.test.ts` checks approval, editing, owner checks, office promotion, paging, retry, paused commands and rollback of failed queue writes against fake Telegram and Claude services. `src/leads/store.test.ts` covers persistent review IDs, dismissal, unsafe URLs and atomic lead creation.
 - `src/telegram/card.test.ts`: card content, HTML escaping, truncation, version label, flags, callback round-trip.
 - `src/leads/store.test.ts`: duplicate posts, lead creation, draft versions, the lead in edit.
 - Manual live check, 2026-12-09: one real post (Comp2U) was drafted by Claude and sent to the owner's Telegram, with the bot running locally.

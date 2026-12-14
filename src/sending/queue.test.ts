@@ -18,8 +18,84 @@ function setup(limits: SendLimits = DEFAULT_LIMITS) {
     });
     return store.getLead(id)!;
   };
-  return { queue, approvedLead, advance: (min: number) => (now = new Date(now.getTime() + min * 60_000)) };
+  return { queue, approvedLead, reopen: () => new SendQueue(db, new AppState(db), limits, () => now),
+    advance: (min: number) => (now = new Date(now.getTime() + min * 60_000)) };
 }
+
+describe("Office queue recovery", () => {
+  it("reserves room for an unconfirmed send until the owner checks it", () => {
+    const { queue, approvedLead } = setup({ ...DEFAULT_LIMITS, perDay: { ...DEFAULT_LIMITS.perDay, comment: 1 } });
+    queue.enableOffice();
+    queue.enqueueLead(approvedLead(null));
+    queue.enqueueLead(approvedLead(null));
+    const job = queue.claimNext()!;
+    queue.finish(job.id, false, "UNCONFIRMED: lost response");
+    expect(queue.claimNext()).toBeUndefined();
+    queue.resolveHold(job.id, "cancel");
+    expect(queue.claimNext()?.text).toBe("comment 2");
+  });
+
+  it("holds an unfinished claim across restart until the owner confirms the send", () => {
+    const { queue, approvedLead, advance, reopen } = setup();
+    queue.enableOffice();
+    const lead = approvedLead();
+    queue.enqueueLead(lead);
+    const first = queue.claimNext()!;
+    const next = reopen();
+    next.enableOffice();
+    advance(20);
+    expect(next.claimNext()).toBeUndefined();
+    expect(next.heldJobs()).toMatchObject([{ id: first.id, status: "held" }]);
+    expect(next.resolveHold(first.id, "sent")).toBe(true);
+    expect(next.resolveHold(first.id, "retry")).toBe(false);
+    expect(next.claimNext()?.kind).toBe("connect");
+    expect(next.summary().sentToday.comment).toBe(1);
+  });
+
+  it("requires an explicit decision after a timeout and keeps a retry blocked while stopped", () => {
+    const { queue, approvedLead, advance } = setup();
+    queue.enableOffice();
+    const lead = approvedLead();
+    queue.enqueueLead(lead);
+    const first = queue.claimNext()!;
+    advance(11);
+    expect(queue.claimNext()).toBeUndefined();
+    expect(queue.get(first.id)?.status).toBe("held");
+    queue.setPaused(true);
+    expect(queue.resolveHold(first.id, "retry")).toBe(true);
+    expect(queue.claimNext()).toBeUndefined();
+    queue.setPaused(false);
+    expect(queue.claimNext()?.id).toBe(first.id);
+    queue.finish(first.id, false, "UNCONFIRMED: result unclear");
+    expect(queue.jobsForLead(lead.id).map(j => j.status)).toEqual(["held", "queued", "queued"]);
+    expect(queue.resolveHold(first.id, "cancel")).toBe(true);
+    expect(queue.jobsForLead(lead.id).map(j => j.status)).toEqual(["cancelled", "cancelled", "cancelled"]);
+  });
+
+  it("freezes the next DM check and the 14-day acceptance clock across a restart", () => {
+    const { queue, approvedLead, advance, reopen } = setup();
+    queue.enableOffice();
+    queue.enqueueLead(approvedLead());
+    queue.finish(queue.claimNext()!.id, true);
+    advance(5);
+    queue.finish(queue.claimNext()!.id, true);
+    advance(20);
+    queue.setPaused(true);
+    advance(20 * 24 * 60);
+    const next = reopen();
+    next.enableOffice();
+    expect(next.isPaused()).toBe(true);
+    next.setPaused(false);
+    next.setPaused(false);
+    advance(99);
+    expect(next.claimNext()).toBeUndefined();
+    advance(1);
+    const dm = next.claimNext()!;
+    expect(next.defer(dm.id).expired).toBe(false);
+    advance(14 * 24 * 60);
+    expect(next.defer(next.claimNext()!.id).expired).toBe(true);
+  });
+});
 
 describe("SendQueue", () => {
   it("queues a comment on the post, a connection request, and the DM for when they accept", () => {

@@ -8,6 +8,46 @@ import { memoryDeps } from "../test-helpers.js";
 const store = () => new LeadStore(openDb(":memory:"), () => new Date("2026-12-09T10:00:00Z"));
 
 describe("LeadStore", () => {
+  it("migrates old scores into stable office review links and leaves automatic drafts alone", async () => {
+    const borderline = { ...sampleScore, fit_score: 5 };
+    const { db, deps } = memoryDeps([{ parsed_output: sampleScore }, { parsed_output: borderline }]);
+    const now = () => new Date("2026-12-14T06:30:00Z");
+    const s = new LeadStore(db, now);
+    const other = { ...samplePost, id: "other", text: "A different possible project" };
+    s.savePost(samplePost);
+    await scorePost(deps, samplePost);
+    s.savePost(other);
+    await scorePost(deps, other);
+    expect(s.recentProspects().map(p => p.text)).toEqual([other.text, samplePost.text]);
+    expect(db.prepare("SELECT * FROM opportunities").all()).toHaveLength(0);
+    const page = s.prospectPage();
+    expect(page.items.map(p => p.text)).toEqual([other.text]);
+    const restored = new LeadStore(db, now);
+    expect(restored.prospectPage()).toEqual(page);
+    expect(restored.promotion(page.items[0]!.reviewId)?.score).toEqual(borderline);
+  });
+
+  it("does not revive a dismissed Haiku opportunity or expose an untrusted source link", () => {
+    const s = store();
+    s.saveOpportunity(samplePost, "A possible project");
+    s.saveOpportunity({ ...samplePost, id: "unsafe", text: "unsafe", url: "https://linkedin.com.invalid/posts/1" }, "unsafe");
+    const first = s.prospectPage();
+    expect(first.items).toHaveLength(1);
+    const id = first.items[0]!.reviewId;
+    expect(s.dismissProspect(id)).toBe(true);
+    s.saveOpportunity(samplePost, "A possible project");
+    expect(s.prospectPage().items).toEqual([]);
+    expect(s.requestPromotion(id)).toBe(false);
+  });
+
+  it("rolls back a lead that fails before its draft is stored", () => {
+    const db = openDb(":memory:");
+    const s = new LeadStore(db);
+    db.exec("CREATE TRIGGER invalid_draft BEFORE INSERT ON drafts BEGIN SELECT RAISE(ABORT,'failed draft'); END;");
+    expect(() => s.createLead(samplePost, sampleScore, { comment: "hello", dm: "hi" })).toThrow("failed draft");
+    expect(db.prepare("SELECT * FROM leads").all()).toHaveLength(0);
+  });
+
   it("keeps paid intermediary projects at fit five for manual review while excluding weak and Indian listings", async () => {
     const score = { ...sampleScore, fit_score: 5, client_country: "unknown", poster_type: "other" } as const;
     const { db, deps } = memoryDeps([score, score, { ...score, fit_score: 4 }, { ...score, client_country: "IN" }]

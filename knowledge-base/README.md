@@ -9,7 +9,7 @@ The GCP bot checks new posts every 30 minutes and the past day every six hours. 
 | Language     | TypeScript on Node 24 (ESM) |
 | AI           | Claude API: `claude-opus-5-5` via `@anthropic-ai/sdk`, Zod structured outputs |
 | Database     | SQLite through the built-in `node:sqlite` |
-| Post source  | Apify `harvestapi~linkedin-post-search` |
+| Post source  | GCP uses Apify. The Windows pilot uses the local signed-in discovery extension. |
 | Approval     | Telegram bot @Linkedinkabot (Bot API over fetch, polls for updates) |
 | Hosting      | GCP Compute Engine VM `linkedin-bot` (project `acceleret-linkedin-bot`, Mumbai), systemd + Caddy HTTPS; sending via the Chrome extension on the operator's PC (see `deployment.md`) |
 | Test Runner  | Vitest 5 (jsdom for the Chrome extension's page script) |
@@ -34,7 +34,7 @@ knowledge-base/  project docs: start here
 - The day-to-day operator's guide is `docs/operator-guide.md`.
 - Secrets live only in `.env`, which is gitignored; `.env.example` shows the keys.
 - Claude spend is capped at **$160/month** (`CLAUDE_MONTHLY_CAP_USD`). Every Claude call must go through `structuredCall`.
-- Nothing posts to LinkedIn automatically. A human sends every message (see `decisions.md`).
+- The sender requires approval before queuing outreach. The Windows pilot cannot send. See [operator setup](../docs/office-pc.md).
 - Pitch by business problem, not tech stack. Never invent or name clients in drafts.
 - Tests never hit the real Claude API.
 - Every Claude call is kept in `claude_calls` as a dataset. Never delete from it (see `dataset.md`).
@@ -56,6 +56,9 @@ knowledge-base/  project docs: start here
 | decisions.md      | Before touching architecture |
 | known-issues.md   | Before debugging anything |
 | testing.md        | Before writing or changing tests |
+| office-controller.md | Before running the Windows controller, dashboard or import |
+| office-queries.md | Before changing the 500 office queries or filtering |
+| office-backup.md | Before configuring encrypted Drive backups or recovery |
 | claude-api.md     | Before touching prompts, models or the spend cap |
 | dataset.md        | Before touching logging, the database or prompts |
 | telegram.md       | Before touching the bot, cards or lead review |

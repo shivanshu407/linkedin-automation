@@ -102,6 +102,22 @@ function profilePage({ hidden = true, dialog = "normal", pending = false, videoD
 describe("comment", () => {
   beforeEach(() => (document.body.innerHTML = ""));
 
+  it("clears the comment and never submits when the office controller is unreachable", async () => {
+    const { clicks, ed } = postPage();
+    const permit = async () => { throw new Error("offline"); };
+    expect((await run({ kind: "comment", text: TEXT }, { permit })).error).toMatch(/^STOPPED/);
+    expect(clicks).toEqual([]);
+    expect(ed.textContent).toBe("");
+  });
+
+  it("rechecks permission at both connection submission points", async () => {
+    const { clicks } = profilePage({ hidden: false });
+    const replies = [true, false];
+    const result = await run({ kind: "connect" }, { permit: async () => replies.shift() });
+    expect(result.error).toMatch(/^STOPPED/);
+    expect(clicks).toEqual(["invite"]);
+  });
+
   it("types the comment, clicks the button that appeared next to the box, and confirms it is showing", async () => {
     const { clicks } = postPage();
     await expect(run({ kind: "comment", text: TEXT })).resolves.toEqual({ ok: true, detail: "comment is showing on the post" });
@@ -266,6 +282,13 @@ describe("DM after acceptance", () => {
     const { clicks } = composePage();
     await expect(run({ kind: "dm", text: DM })).resolves.toEqual({ ok: true, detail: "message is in the conversation" });
     expect(clicks).toEqual(["send"]);
+  });
+
+  it("aborts the final DM submit after Stop", async () => {
+    const { clicks, box } = composePage();
+    expect((await run({ kind: "dm", text: DM }, { permit: async () => false })).error).toMatch(/^STOPPED/);
+    expect(clicks).toEqual([]);
+    expect(box.textContent).toBe("");
   });
 
   it("in a dry run finds the box and Send, sends nothing, and clears the box", async () => {

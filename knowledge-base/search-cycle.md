@@ -1,5 +1,7 @@
 # Search cycle: Apify → free filter → Haiku gate → Opus → Telegram
 
+This page describes GCP. The [office controller](office-controller.md) has a signed-in source, [500 queries](office-queries.md), three-way Haiku triage, durable reviews and promotable prospects. Both use a shared local filter. A hiring tag alone does not exclude a buyer request.
+
 ## What it does
 The service checks fresh posts every 30 minutes. Every six hours it also searches a full day by relevance, so posts that appear late can be found. Both searches use the same pipeline.
 1. Asks Apify how much of this month's credit is used. If usage is within $0.25 of the plan limit, it skips the cycle.

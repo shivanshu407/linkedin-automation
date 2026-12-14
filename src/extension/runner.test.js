@@ -42,6 +42,28 @@ function fakeChrome({ tabUrl = "https://www.linkedin.com/posts/x", result = { ok
 const response = (status, body, headers = {}) => new Response(body === undefined ? null : JSON.stringify(body), { status, headers });
 
 describe("extension runner", () => {
+  it("checks permission through the worker for the claimed office job tab only", async () => {
+    const { chrome } = fakeChrome();
+    let check;
+    const removeListener = vi.fn();
+    chrome.runtime = { onMessage: { addListener: (f) => { check = f; }, removeListener } };
+    chrome.scripting.executeScript = async ({ files, args }) => {
+      if (files) return [];
+      expect(args).toEqual([{ kind: job.kind, text: job.text }, false, true]);
+      expect(check({ type: "officePermit" }, { tab: { id: 8 }, frameId: 0 }, vi.fn())).toBe(false);
+      const permit = await new Promise((reply) => check({ type: "officePermit" }, { tab: { id: 7 }, frameId: 0 }, reply));
+      return [{ result: { ok: permit, error: "STOPPED: paused" } }];
+    };
+    const fetchImpl = vi.fn().mockResolvedValueOnce(response(200, { job: { ...job, claim: "one" } }))
+      .mockResolvedValueOnce(response(409, {})).mockResolvedValueOnce(response(200, {}));
+    await expect(createRunner({ chrome, fetchImpl }).tick()).resolves.toBe("failed");
+    expect(fetchImpl.mock.calls[0][1].headers["x-office-sender"]).toBe("1");
+    expect(fetchImpl.mock.calls[1][0]).toMatch(/\/jobs\/3\/permit$/);
+    expect(fetchImpl.mock.calls[1][1].headers["x-office-claim"]).toBe("one");
+    expect(fetchImpl.mock.calls[2][1].headers["x-office-claim"]).toBe("one");
+    expect(removeListener).toHaveBeenCalledWith(check);
+  });
+
   it("does nothing but record the reason when no action is due", async () => {
     const { chrome, calls, store } = fakeChrome();
     const fetchImpl = vi.fn().mockResolvedValue(response(204, undefined, { "x-blocked-reason": "spacing" }));

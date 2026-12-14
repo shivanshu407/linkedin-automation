@@ -1,5 +1,7 @@
 # Dataset: keeping every scoring and draft for a future cheaper model
 
+Office records under purpose `gate` can have a decision of buyer, opportunity or irrelevant plus a reason. Older rows retain their boolean buyer field. Check the schema and prompt version before comparing them. Reviews resume from saved outputs by post ID and purpose. See [controller](office-controller.md).
+
 ## What it does
 Every Claude call is stored in full: the exact system prompt, the exact input, the structured output, the model, the effort, tokens and cost. Over time this becomes a labelled dataset. Its main job is to let us test a cheaper model (for example Haiku 5.5) against Opus's past answers and the user's decisions, and switch only once it measures up. The user asked for this on 2026-12-09.
 

@@ -1,0 +1,10 @@
+{
+  "manifest_version": 3,
+  "name": "Acceleret Discovery",
+  "version": "1.0.0",
+  "description": "Reads the current LinkedIn search results for the Acceleret office dashboard.",
+  "permissions": ["alarms", "storage", "scripting"],
+  "host_permissions": ["https://www.linkedin.com/*", "http://127.0.0.1:47616/*"],
+  "background": { "service_worker": "background.js", "type": "module" },
+  "action": {"default_popup":"pair.html"}
+}

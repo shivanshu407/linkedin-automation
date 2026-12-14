@@ -1,5 +1,16 @@
 # Changelog
 
+## 2026-12-14 — Windows discovery pilot and local controller
+**What**: Added the isolated Windows pilot, signed-in discovery, 500 queries, dashboard, shared Stop, resumable triage, manual promotion, verified handoff, encrypted backup and packaging.
+**Why**: Eliminate Apify and hosting dependence after migration, avoid routine alerts and preserve useful opportunities.
+**Impact**: Production remains on GCP. A separate live launch requires a verified import. Shared buyer filters and review transactions change on a future deployment.
+**Files Changed**: .env.example, package.json, deploy/{office-autostart.ps1,package-office.mjs}, discovery-extension/*, extension/{manifest.json,actions.js,runner.js}, docs/office-pc.md, src/office/*, src/claude/{gate,structured-call}.ts, src/leads/{office-queries,prefilter,store} and tests, src/extension/{actions,discovery,runner}.test.js, src/sending/{api,queue} and tests, src/telegram/{bot,card} and tests, knowledge-base/{README,active-context,decisions,testing,changelog,known-issues,office-controller,office-queries,office-backup,chrome-sender,telegram,search-cycle,claude-api,dataset,deployment}.md.
+**Tests**: Baseline 238 passed. Final 316 tests across 36 files passed plus typecheck. Checked browser scripts, Windows task preview, archive credential exclusion, imported synthetic data, mocked live startup and local pilot Start and Stop. No live searches, real sends or cloud changes.
+**Commit**: Included with the Windows office controller and its tests.
+
+- Read-only replay on 328 historical laptop posts passed 192 for review versus 194 before. It kept all seven known leads. This is not a live lead yield measurement.
+- A test harness forced process exit with pending timers and saw a Windows libuv assertion. Repeating with mock timers unreferenced and listeners closed returned code zero.
+
 ## 2026-12-14 — Fix automatic DMs lost when Chrome had no window
 **What**: When Chrome has no open window, the extension opens a minimised window of its own. A DM that fails before anything is typed is retried later instead of failed. The three lost DMs were re-queued.
 **Why**: Every due DM failed with "No current window" (ISSUE-009), so no automatic DM has ever been sent.

@@ -1,5 +1,7 @@
 # Claude: scoring, drafting and the $160 monthly cap
 
+Office mode uses `triagePost` for a decision and reason. Buyers proceed to Opus, opportunities wait for promotion and irrelevant posts stop. Budgeted project exceptions keep the direct route. The controller supplies `deps.paused`, which serializes paid requests and checks Stop immediately before spending. SpendCap semantics remain unchanged. See [office controller](office-controller.md).
+
 ## What it does
 Every Claude call goes through `structuredCall(deps, opts)` (`src/claude/structured-call.ts`), where `deps` is `{ client, cap, log }`. That function:
 1. checks the monthly spend cap;

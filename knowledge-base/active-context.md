@@ -1,12 +1,13 @@
 ## Current Status
 **Last Updated**: 2026-12-14
-**Last Agent Session**: Expanded the default buyer searches from eight to 100 and deployed the query file to GCP. Regular runs remain every 30 minutes and discovery covers 24 hours every six hours. Routine summaries stay quiet. Use `/status` and `/prospects` on demand.
-**Test Suite Status**: 238/238 pass, tsc clean (2026-12-14)
+**Last Agent Session**: Implemented and packaged the office PC pilot and live controller. Local pilot dashboard verified stopped at http://127.0.0.1:47616/ with zero attempts, no sender and no Telegram poller. Production GCP, credentials, live data and messaging remain unchanged. See office-controller.md.
+**Test Suite Status**: Baseline 238 tests. Final 316/316 tests and typecheck passed. Windows package smoke tested with isolated data and mocked Telegram.
 
 ## In Progress
+- [ ] Pair Acceleret Discovery on the dedicated PC, verify rendered posts, throughput, Start/Stop and logon recovery. Confirm Drive sync and sender 0.3.0 dry run during the handoff. Keep one poller.
 - [ ] **Reload the Chrome extension (0.2.1)** on the user's laptop and on the employee's PC (new `dist/Acceleret-LinkedIn-Sender.zip`). This is the DM fix, ISSUE-009. DM jobs 10, 13 and 16 are re-queued, due from 2026-12-14 05:42 UTC.
 - [ ] **Apify credit**: $9.51 of $10 used on 2026-12-14 (the cycle resets 2027-01-08). Searches stop at $9.75 until the user raises the plan or limit; at 100 queries, spend is about $5–6 a day.
-- [ ] Commit and push everything: the 2026-12-10 GCP move, ChatGPT's 12–13 Dec work, and the 14 Dec DM fix. It is all uncommitted.
+- [x] Base 50d4267 includes the GCP move, expanded search and DM fix. The Windows build is a separate change.
 - [x] Telegram bot: lead cards with Approve / Don't respond / Edit and the Claude rewrite loop (see `telegram.md`)
 - [x] Scheduled searches, manual `/search`, quiet reporting and manual prospects (see `search-cycle.md` and `telegram.md`)
 - [x] `/profile` voice learning (see `sender-voice.md`). Next: the user runs `/profile` on the sending account after the switch on 2026-12-10
@@ -25,7 +26,7 @@
 - [ ] GCP credits: check billing before they run out (around 2026-12-27?) and decide whether to keep paying or move hosts.
 
 ## Blocked On
-- Nothing technical. All keys are in `.env` (Claude, Apify, Telegram bot @Linkedinkabot, chat id).
+- The workspace is on the laptop. The signed-in office PC, Drive folder, backup key and reconciled production snapshot are required for live handoff.
 
 ## Decisions Needed
 - **Automatic sending on LinkedIn:** the user wants the bot to do everything on LinkedIn itself. Options compared on 2026-12-09:

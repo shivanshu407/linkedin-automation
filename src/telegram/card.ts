@@ -1,5 +1,5 @@
 import type { InlineButton } from "./api.js";
-import type { Lead, Prospect } from "../leads/store.js";
+import type { Lead, Prospect, ReviewItem } from "../leads/store.js";
 
 const CATEGORY_LABEL: Record<string, string> = {
   crm_or_internal_tool: "CRM / internal tool",
@@ -33,18 +33,35 @@ function excerpt(value: string, limit: number): string {
 export function prospectList(items: Prospect[]): string {
   if (!items.length) return "No additional project requests from the past 72 hours.";
   const lines = ["<b>Possible projects · past 72 hours</b>", "Open each post to check the client and scope. These projects aren't queued."];
-  for (const { text, url, postedAt, score } of items) {
+  for (const [index, item] of items.entries()) {
+    const { text, url, postedAt, score } = item;
     const date = new Date(postedAt).toLocaleDateString("en-GB", { timeZone: "Asia/Kolkata", day: "numeric", month: "short" });
+    const prefix = `${index + 1}. <a href="${escapeHtml(url)}">`;
+    if (!score) {
+      lines.push("", `${prefix}Potential opportunity</a> · ${date}`, excerpt(text, 160), `<i>${excerpt(item.reason, 240)}</i>`);
+      continue;
+    }
     const source = score.poster_type === "direct_client" ? "Client" : score.poster_type === "agency_partner" ? "Agency" : "Third party";
     const country = /^[a-z]{2}$/i.test(score.client_country) ? score.client_country.toUpperCase() : "Country unknown";
     lines.push(
       "",
-      `<a href="${escapeHtml(url)}">${CATEGORY_LABEL[score.category]}</a> · ${date} · ${country}`,
+      `${prefix}${CATEGORY_LABEL[score.category]}</a> · ${date} · ${country}`,
       `${source} · ${score.fit_score}/10 · ${excerpt(text, 160)}`,
       `<i>${excerpt(score.reason, 240)}</i>`,
     );
   }
   return lines.join("\n");
+}
+
+export function prospectButtons(items: ReviewItem[], more: boolean): InlineButton[][] {
+  const rows = items.map(({ reviewId, requested }, index) => {
+    const label = requested ? "Resume draft" : "Promote to Lead";
+    const row = [{ text: `${index + 1} · ${label}`, callback_data: `promote:${reviewId}` }];
+    if (!requested) row.push({ text: `${index + 1} · Dismiss`, callback_data: `dismiss:${reviewId}` });
+    return row;
+  });
+  if (more) rows.push([{ text: "Next →", callback_data: `more:${items.at(-1)!.reviewId}` }]);
+  return rows;
 }
 
 /** The review card for a lead: who, what, why, and the current draft. HTML formatted. */

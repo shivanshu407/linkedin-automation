@@ -11,6 +11,18 @@ A Chrome extension in the user's own logged-in Chrome polls the bot once a minut
 
 Nothing is sent without the user's Approve. There is no stealth or anti-detection layer: it is a real browser, the user's own login, low volume, spaced out, and every action approved. That was decided with the user on 2026-12-10.
 
+## Office PC mode
+
+Use the updated unpacked sender extension in `extension/` and verify its saved URL and token on the office PC. Keep dry run enabled during handover. The office controller calls `queue.enableOffice()` before operating the queue. The original GCP sender keeps its existing behaviour where the rules below differ.
+
+- Office mode requires the updated sender on `GET /v1/jobs/next` (`x-office-sender: 1`). An older helper gets HTTP 426 before it can claim a job. A per-claim nonce binds authenticated `POST /v1/jobs/:id/permit` and `POST /v1/jobs/:id/result` to the same attempt. The worker keeps credentials outside page scripts. It answers only the active job tab’s top frame.
+- Before submitting a comment, connection invitation or DM the script checks permission with the controller. A denial or unavailable controller blocks the click. A Stop cannot undo an already submitted action. Record confirmed successes even if Stop arrived meanwhile.
+- A checkpoint or limit stops the controller. A pre-submission job returns to the queue with dependents intact. If submission is uncertain the job becomes `held`. Dry-run success also stops the controller for review.
+- Jobs left claimed after restart or ten minutes without a result, and unconfirmed submissions, are held for review. They reserve capacity and block dependent actions. Check the original post, profile or conversation before using `resolveHold` to mark sent, retry a verified unsent action, or cancel its chain. Each decision records a `send_review` event. No automatic retries for uncertain results.
+- SQLite table `office_send_pauses` records pause intervals. The DM expiry clock ignores paused time. Resume moves pending DM checks by the time they were frozen, even across a Windows restart.
+
+Run `npm test -- src/sending/queue.test.ts src/sending/api.test.ts src/extension/runner.test.js src/extension/actions.test.js` for recovery, permission checks, held actions and simulated browser tests. Real LinkedIn timing and account behaviour need a separate supervised dry run. See [testing](testing.md) and [Telegram review](telegram.md).
+
 ## How it is structured
 - **Bot side**
   - `src/sending/queue.ts` (`SendQueue`, table `send_jobs`):

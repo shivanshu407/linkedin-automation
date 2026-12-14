@@ -1,0 +1,100 @@
+import { DEFAULT_QUERIES } from "./searches.js";
+
+// Each row pairs one intent with five distinct scopes. Keep the order stable for saved progress.
+function group(category: string, intent: string, ...scopes: string[]) {
+  return scopes.map((scope) => ({ query: `"${intent}" AND "${scope}"`, category }));
+}
+
+export const OFFICE_QUERIES: { query: string; category: string }[] = [
+  ...DEFAULT_QUERIES.map((query) => ({ query, category: "original" })),
+
+  // Buyers commissioning a project, from formal procurement to requests from a founder.
+  ...group("purchase", "request for proposals", "member portal", "digital archive", "grant management", "public dashboard", "donation platform"),
+  ...group("purchase", "inviting bids", "student information system", "library management", "e-procurement", "online examinations", "citizen portal"),
+  ...group("purchase", "seeking proposals", "case management system", "patient engagement", "data warehouse", "website accessibility", "intranet"),
+  ...group("purchase", "request for quotation", "ticketing system", "asset management software", "digital forms", "booking engine", "mobile application"),
+  ...group("purchase", "RFP", "vendor portal", "learning management system", "document management", "association management software", "digital marketplace"),
+  ...group("purchase", "looking for quotes", "website rebuild", "online calculator", "Shopify store", "customer login", "app prototype"),
+  ...group("purchase", "seeking a vendor", "field service software", "claims processing", "contract management", "audit trail", "electronic signatures"),
+  ...group("purchase", "need a quote", "product configurator", "payment integration", "WordPress plugin", "API development", "cross-platform app"),
+  ...group("purchase", "need someone to build", "job board", "course platform", "directory website", "referral system", "price comparison"),
+  ...group("purchase", "looking for someone to develop", "route planner", "driver app", "inspection app", "delivery tracking", "dispatch system"),
+  ...group("purchase", "seeking a partner", "data migration", "digital onboarding", "process automation", "AI integration", "customer self-service"),
+  ...group("purchase", "looking for a team", "multi-tenant SaaS", "subscription platform", "B2B marketplace", "analytics platform", "API platform"),
+  ...group("purchase", "need to build", "supplier portal", "quote builder", "lead distribution", "work order system", "commission tracking"),
+  ...group("purchase", "looking to hire", "Shopify Plus agency", "freelance app developer", "WordPress freelancer", "webflow freelancer", "automation consultant"),
+  ...group("purchase", "seeking a freelance", "full stack developer", "backend developer", "frontend developer", "mobile developer", "integration specialist"),
+  ...group("purchase", "paid project", "booking website", "AI prototype", "ecommerce developer", "custom dashboard", "React developer"),
+  ...group("purchase", "fixed price", "MVP development", "web app project", "website revamp", "CRM setup", "database migration"),
+  ...group("purchase", "have a budget", "new website", "app development", "SaaS MVP", "custom software", "workflow automation"),
+  ...group("purchase", "need a developer", "property listings", "rental management", "tenant portal", "mortgage calculator", "estate agency website"),
+  ...group("purchase", "looking for a solution", "itinerary builder", "hotel inventory", "tour bookings", "agent portal", "travel CRM"),
+
+  // First-hand operating problems. Do not require the author to know which software would solve them.
+  ...group("problem", "outgrown Excel", "orders", "inventory", "sales", "projects", "reporting"),
+  ...group("problem", "outgrown our spreadsheets", "clients", "operations", "planning", "stock", "leads"),
+  ...group("problem", "outgrown our", "CRM", "booking system", "accounting software", "ERP", "database"),
+  ...group("problem", "moving away from", "Google Sheets", "paper forms", "Access database", "manual invoicing", "legacy system"),
+  ...group("problem", "still using spreadsheets", "scheduling", "quotes", "procurement", "payroll", "forecasting"),
+  ...group("problem", "still running", "business on Excel", "operations on WhatsApp", "orders on WhatsApp", "business on spreadsheets", "inventory in Excel"),
+  ...group("problem", "still manually", "entering orders", "matching invoices", "updating stock", "sending reminders", "assigning leads"),
+  ...group("problem", "spending hours", "reconciling", "copying data", "preparing reports", "chasing approvals", "processing invoices"),
+  ...group("problem", "wasting time", "data entry", "updating spreadsheets", "duplicate records", "manual reporting", "chasing signatures"),
+  ...group("problem", "drowning in", "spreadsheets", "purchase orders", "support tickets", "paperwork", "manual processes"),
+  ...group("problem", "trying to automate", "client onboarding", "expense approvals", "timesheets", "bank reconciliation", "invoice processing"),
+  ...group("problem", "struggling to track", "job costs", "deliveries", "enquiries", "equipment", "renewals"),
+  ...group("problem", "struggling with", "double bookings", "stock discrepancies", "order fulfilment", "lead follow-up", "manual reconciliation"),
+  ...group("problem", "losing leads", "follow up", "shared inbox", "WhatsApp", "spreadsheet", "website forms"),
+  ...group("problem", "can't keep up", "customer enquiries", "appointment requests", "order volume", "quote requests", "support backlog"),
+  ...group("problem", "not syncing", "Shopify inventory", "HubSpot contacts", "QuickBooks invoices", "booking calendar", "CRM data"),
+  ...group("problem", "don't talk to each other", "systems", "tools", "platforms", "CRM", "databases"),
+  ...group("problem", "looking to replace", "manual process", "legacy software", "spreadsheet tracker", "custom database", "paper timesheets"),
+  ...group("problem", "comparing options", "online bookings", "membership management", "field service", "inventory software", "customer portal"),
+  ...group("problem", "better way to", "track orders", "manage bookings", "schedule technicians", "collect documents", "route enquiries"),
+
+  // Referrals and requests for introductions to specialists.
+  ...group("referral", "can anyone recommend", "CRM implementation partner", "ERP consultant", "Zoho developer", "Salesforce partner", "Dynamics 365 consultant"),
+  ...group("referral", "recommendations for", "data integration specialist", "API consultant", "Power Automate expert", "Airtable developer", "Zapier consultant"),
+  ...group("referral", "anyone know a good", "WordPress developer", "Squarespace designer", "Wix developer", "Framer designer", "Webflow developer"),
+  ...group("referral", "who would you recommend", "app development", "MVP build", "product development agency", "custom software", "SaaS development"),
+  ...group("referral", "looking for referrals", "ecommerce developer", "Magento agency", "Shopify expert", "BigCommerce developer", "WooCommerce specialist"),
+  ...group("referral", "recommend someone", "automate our", "build a dashboard", "connect our systems", "integrate Stripe", "set up HubSpot"),
+  ...group("referral", "does anyone know", "Flutter freelancer", "React Native specialist", "Swift developer", "Android freelancer", "mobile app designer"),
+  ...group("referral", "recommend a company", "website maintenance", "website migration", "website audit", "website hosting and support", "online store"),
+  ...group("referral", "recommend a freelancer", "PHP", "Laravel", "Python", "Next.js", "Node.js"),
+  ...group("referral", "any recommendations", "AI consultant", "chatbot agency", "voice AI developer", "LLM integration", "document automation specialist"),
+  ...group("referral", "looking for introductions", "development studios", "digital product agencies", "software consultancies", "no-code agencies", "technology partners"),
+  ...group("referral", "know someone who can", "build a portal", "create a booking system", "build a prototype", "build an online store", "develop a plugin"),
+  ...group("referral", "recommend a partner", "cloud migration", "legacy modernization", "data engineering", "business intelligence", "Power Platform"),
+  ...group("referral", "recommendations please", "hotel booking website", "restaurant ordering system", "real estate CRM", "clinic software", "training platform"),
+  ...group("referral", "recommend a specialist", "Shopify checkout", "conversion tracking", "website speed", "payment integrations", "site accessibility"),
+
+  // Handoffs, stalled builds and broken systems.
+  ...group("rescue", "need someone to finish", "half built website", "MVP", "SaaS product", "Shopify site", "Bubble app"),
+  ...group("rescue", "looking for someone to take over", "WordPress site", "app development", "web application", "software project", "codebase"),
+  ...group("rescue", "need help completing", "ecommerce website", "platform migration", "API integration", "CRM implementation", "mobile application"),
+  ...group("rescue", "our developer", "disappeared", "left mid-project", "stopped responding", "went missing", "abandoned the project"),
+  ...group("rescue", "need help fixing", "broken integration", "payment errors", "WordPress plugin", "Shopify theme", "booking form"),
+  ...group("rescue", "looking for a new", "maintenance provider", "development agency", "website support partner", "app development team", "software vendor"),
+  ...group("rescue", "need help migrating", "legacy application", "Magento to Shopify", "Wix to WordPress", "WooCommerce to Shopify", "Access to SQL"),
+  ...group("rescue", "need to upgrade", "Laravel application", "PHP website", "React Native app", "legacy .NET", "Angular app"),
+  ...group("rescue", "looking for help", "app rejected", "website keeps crashing", "checkout not working", "failed migration", "site speed issues"),
+  ...group("rescue", "need someone to review", "existing codebase", "app architecture", "AI generated code", "MVP code", "SaaS performance"),
+  ...group("rescue", "need help launching", "Lovable app", "Replit app", "no-code MVP", "FlutterFlow app", "web platform"),
+  ...group("rescue", "seeking support", "legacy system", "existing web application", "custom plugin", "unfinished project", "database performance"),
+  ...group("rescue", "looking for a developer", "rewrite", "refactor", "stalled project", "production ready", "bug fixes"),
+
+  // Agencies and businesses buying delivery capacity from another team.
+  ...group("outsourcing", "looking for a white label", "Shopify partner", "WordPress partner", "Webflow partner", "app development team", "automation agency"),
+  ...group("outsourcing", "need a white-label", "development team", "web design agency", "software partner", "ecommerce partner", "technical partner"),
+  ...group("outsourcing", "looking to outsource", "MVP development", "backend development", "frontend development", "API integrations", "website maintenance"),
+  ...group("outsourcing", "want to outsource", "Shopify development", "WordPress builds", "QA automation", "data engineering", "AI development"),
+  ...group("outsourcing", "seeking a subcontractor", "mobile application", "systems integration", "software implementation", "cloud services", "data analytics"),
+  ...group("outsourcing", "looking for a delivery partner", "software projects", "digital transformation", "SaaS", "enterprise applications", "web projects"),
+  ...group("outsourcing", "our agency is looking for", "development partner", "freelance web developer", "technical team", "Shopify developer", "no-code expert"),
+  ...group("outsourcing", "need extra capacity", "software team", "web development", "app projects", "design to code", "CRM projects"),
+  ...group("outsourcing", "looking for support", "overflow projects", "overflow development", "agency backlog", "client websites", "client integrations"),
+  ...group("outsourcing", "looking for a long term partner", "web design and development", "custom applications", "software maintenance", "digital agency", "marketing automation"),
+  ...group("outsourcing", "seeking an implementation partner", "Odoo", "NetSuite", "Microsoft Dynamics", "SAP Business One", "ServiceNow"),
+  ...group("outsourcing", "looking for an agency", "build for our client", "white label services", "subcontract development", "outsourced development", "technical delivery"),
+];

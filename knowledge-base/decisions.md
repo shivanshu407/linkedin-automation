@@ -1,5 +1,21 @@
 # Decisions
 
+## Decision: Separate the Windows pilot from live operation
+**Date**: 2026-12-14
+**Status**: Accepted
+**Context**: Eliminate Apify and hosting costs without losing the live queue.
+**Decision**: Keep Node, SQLite and the existing sender. Use a separate Chrome discovery extension and loopback controller. The pilot isolates all data, paid calls and outbound jobs. Live mode requires a verified import, preserves operator state and backs up encrypted snapshots through Google Drive for desktop.
+**Alternatives Considered**: Two live pollers compete for Telegram updates. A sync folder is unsuitable for the working database. An API switch is deferred.
+**Consequences**: Availability depends on Windows sign-in and Chrome. Unknown send outcomes need review. Verify search capacity and Drive sync before migration.
+
+## Decision: Separate hidden needs from buyer alerts
+**Date**: 2026-12-14
+**Status**: Accepted
+**Context**: A request may describe a business problem without asking for a developer.
+**Decision**: Let concrete problems through the local filter and use one three-way Haiku call in office mode. Store quiet prospects until promotion. Retain the paid project shortcut and human approval. Save intermediate state and serialize paid calls.
+**Alternatives Considered**: Keyword rules alone miss context. Full scoring on all posts increases costs.
+**Consequences**: Compare approvals per 100 completed searches and paid cost per approval. Old model logs retain their original format.
+
 ## Decision: Pitch by business problem, not by tech stack
 **Date**: 2026-12-09
 **Status**: Accepted

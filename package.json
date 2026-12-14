@@ -13,6 +13,10 @@
     "typecheck": "tsc --noEmit",
     "export:dataset": "tsx src/dataset/export-cli.ts",
     "bot": "tsx src/telegram/run.ts",
+    "office": "node --import tsx src/office/run.ts",
+    "office:import": "node --import tsx src/office/import.ts",
+    "office:package": "node deploy/package-office.mjs",
+    "office:restore": "node --import tsx src/office/backup-restore.ts",
     "sender:setup": "tsx src/sending/setup-cli.ts"
   },
   "dependencies": {

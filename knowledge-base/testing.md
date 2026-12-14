@@ -1,5 +1,9 @@
 # Testing
 
+## Office checks
+
+Run `npm test -- src/office src/extension/discovery.test.js src/leads/office-queries.test.ts` for controller, browser reader, catalogue, file migrations, dashboard and backups. Use jsdom, a simulated clock and fake services. Release requires the full suite and typecheck. Run `npm run office:package` on Windows, inspect the archive for secrets and test an extracted copy. Use synthetic snapshots and mocked Telegram to test live wiring. See [controller](office-controller.md).
+
 ## Test Frameworks in Use
 Vitest 5 (unit). TypeScript checks run through `tsc` 7.
 

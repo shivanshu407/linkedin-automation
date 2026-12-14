@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { readDataset } from "../dataset/export.js";
 import { scorePost } from "../claude/scorer.js";
 import { sampleScore, samplePost } from "../leads/fixtures.js";
@@ -49,6 +49,169 @@ const tap = (data: string, chat = OWNER): TgUpdate => ({
 const text = (t: string, chat = OWNER): TgUpdate => ({
   update_id: updateId++,
   message: { message_id: 500 + updateId, chat: { id: chat }, text: t },
+});
+
+describe("Office prospects", () => {
+  const draft = { comment: "How do clinics share slots?", dm: "Sam, here's an idea." };
+  function office(cap = 160) {
+    const { db, deps, parse } = memoryDeps([{ parsed_output: sampleScore }, { parsed_output: draft }], cap);
+    const tg = new FakeTelegram();
+    const store = new LeadStore(db, () => new Date("2026-12-14T00:00:00Z"));
+    const queue = new SendQueue(db, new AppState(db));
+    const controls = {
+      stopped: () => queue.isPaused(),
+      stop: () => queue.setPaused(true),
+      start: () => { queue.setPaused(false); return "Running"; },
+    };
+    const search = vi.fn(async () => "searching");
+    const profile = vi.fn(async () => "updating");
+    const bot = new LeadBot(tg, store, deps, OWNER, search, profile, queue, undefined, controls);
+    store.saveOpportunity({ ...samplePost, authorUrl: "https://www.linkedin.com/in/sam/" }, "Excel <orders>");
+    return { bot, tg, store, queue, parse, db, deps, controls, search, profile };
+  }
+
+  it("keeps Haiku-only opportunities quiet and shows no rating until the owner asks for a draft", async () => {
+    const { bot, tg, parse, queue, store } = office();
+    await bot.handleUpdate(text("/prospects"));
+    expect(tg.sent[0]?.text).toContain("Excel &lt;orders&gt;");
+    expect(tg.sent[0]?.text).not.toContain("/10");
+    expect(parse).not.toHaveBeenCalled();
+    const promote = tg.sent[0]!.opts!.buttons![0]![0]!.callback_data!;
+    await bot.handleUpdate(tap(promote, STRANGER));
+    expect(parse).not.toHaveBeenCalled();
+    await Promise.all([bot.handleUpdate(tap(promote)), bot.handleUpdate(tap(promote))]);
+    await bot.handleUpdate(tap(promote));
+    expect(parse).toHaveBeenCalledTimes(2);
+    expect(tg.sent).toHaveLength(2);
+    expect(tg.sent[1]!.text).toContain(draft.comment);
+    expect(store.getLead(1)?.status).toBe("pending");
+    expect(store.recentProspects()).toHaveLength(0);
+    expect(queue.jobsForLead(1)).toHaveLength(0);
+    await bot.handleUpdate(tap("a:1"));
+    await bot.handleUpdate(tap("a:1"));
+    expect(queue.jobsForLead(1).map(job => job.kind)).toEqual(["comment", "connect", "dm"]);
+  });
+
+  it("pages past a dismissed item without skipping another prospect", async () => {
+    const { bot, tg, store, parse } = office();
+    for (let i = 2; i <= 7; i++) {
+      store.saveOpportunity({ ...samplePost, id: String(i), text: "Post " + i }, "New opportunity");
+    }
+    await bot.handleUpdate(text("/prospects"));
+    const buttons = tg.sent[0]!.opts!.buttons!;
+    expect(buttons).toHaveLength(6);
+    await bot.handleUpdate(tap(buttons[4]![1]!.callback_data!));
+    await bot.handleUpdate(tap(buttons[4]![0]!.callback_data!));
+    await bot.handleUpdate(tap(buttons[5]![0]!.callback_data!));
+    expect(tg.sent[1]!.text).toContain("Post 2");
+    expect(tg.sent[1]!.text).toContain(samplePost.text);
+    expect(tg.sent[1]!.opts!.buttons!).toHaveLength(2);
+    expect(parse).not.toHaveBeenCalled();
+  });
+
+  it("reuses the existing full score for a borderline prospect", async () => {
+    const { db, deps, parse } = memoryDeps([
+      { parsed_output: { ...sampleScore, fit_score: 5 } }, { parsed_output: draft },
+    ]);
+    const tg = new FakeTelegram();
+    const store = new LeadStore(db);
+    store.savePost(samplePost);
+    await scorePost(deps, samplePost);
+    const bot = new LeadBot(tg, store, deps, OWNER, undefined, undefined, undefined, undefined, {
+      stopped: () => false, stop: () => {}, start: () => "started",
+    });
+    await bot.handleUpdate(text("/prospects"));
+    await bot.handleUpdate(tap(tg.sent[0]!.opts!.buttons![0]![0]!.callback_data!));
+    expect(parse).toHaveBeenCalledTimes(2);
+    expect(store.getLead(1)?.draft.comment).toBe(draft.comment);
+  });
+
+  it("restores an interrupted promotion without rescoring or sending twice", async () => {
+    const { store, deps, db, controls, queue, tg, parse } = office();
+    store.requestPromotion(1);
+    await scorePost(deps, samplePost);
+    const reopened = new LeadStore(db, () => new Date("2026-12-14T01:00:00Z"));
+    const bot = new LeadBot(tg, reopened, deps, OWNER, undefined, undefined, queue, undefined, controls);
+    await bot.resumePromotion();
+    await bot.resumePromotion();
+    expect(parse).toHaveBeenCalledTimes(2);
+    expect(tg.sent).toHaveLength(1);
+    expect(reopened.getLead(1)?.draft).toMatchObject(draft);
+    expect(reopened.pendingPromotion()).toBeUndefined();
+  });
+
+  it("retains the draft if Telegram is offline and retries delivery without another paid call", async () => {
+    const { bot, store, tg, parse } = office();
+    vi.spyOn(tg, "sendMessage").mockRejectedValueOnce(new Error("offline"));
+    await bot.handleUpdate(tap("promote:1"));
+    expect(store.getLead(1)?.tgMessageId).toBeNull();
+    expect(tg.sent[0]?.text).toContain("saved for retry");
+    await bot.handleUpdate(tap("promote:1"));
+    expect(store.getLead(1)?.tgMessageId).toEqual(expect.any(Number));
+    expect(tg.sent.at(-1)?.text).toContain(draft.dm);
+    expect(parse).toHaveBeenCalledTimes(2);
+    expect(store.activityLastDay().leads).toBe(1);
+  });
+
+  it("resumes between scoring and drafting without losing the approved request", async () => {
+    const { bot, store, tg, parse, controls, deps } = office();
+    const record = deps.log.record.bind(deps.log);
+    vi.spyOn(deps.log, "record").mockImplementationOnce(entry => {
+      record(entry);
+      controls.stop();
+    });
+    await bot.handleUpdate(tap("promote:1"));
+    expect(parse).toHaveBeenCalledOnce();
+    expect(store.pendingPromotion()).toBe(1);
+    expect(tg.sent).toHaveLength(0);
+    controls.start();
+    await bot.resumePromotion();
+    expect(parse).toHaveBeenCalledTimes(2);
+    expect(tg.sent[0]!.text).toContain(draft.comment);
+  });
+
+  it("preserves a capped request across the 72-hour window without recurring warnings", async () => {
+    const { bot, db, tg, parse } = office(0.000001);
+    await bot.handleUpdate(tap("promote:1"));
+    await bot.resumePromotion();
+    expect(tg.sent).toHaveLength(1);
+    expect(tg.sent[0]?.text).toContain("budget");
+    expect(parse).not.toHaveBeenCalled();
+    const later = new LeadStore(db, () => new Date("2026-12-18T00:00:00Z"));
+    expect(later.pendingPromotion()).toBe(1);
+    expect(later.prospectPage().items[0]?.requested).toBe(true);
+  });
+
+  it("uses the same pause and resume as the dashboard and blocks new work while stopped", async () => {
+    const { bot, parse, queue, store, search, profile } = office();
+    const leadId = store.createLead({ ...samplePost, id: "2" }, sampleScore, draft);
+    await bot.handleUpdate(tap(`e:${leadId}`));
+    await bot.handleUpdate(text("/pause"));
+    expect(queue.isPaused()).toBe(true);
+    await bot.handleUpdate(text("shorter"));
+    await bot.handleUpdate(text("/search"));
+    await bot.handleUpdate(text("/profile https://linkedin.com/in/sam/"));
+    await bot.handleUpdate(tap("promote:1"));
+    await bot.handleUpdate(tap(`a:${leadId}`));
+    expect(search).not.toHaveBeenCalled();
+    expect(profile).not.toHaveBeenCalled();
+    expect(parse).not.toHaveBeenCalled();
+    expect(queue.jobsForLead(leadId)).toHaveLength(0);
+    expect(store.editingLead()).toBe(leadId);
+    await bot.handleUpdate(text("/resume"));
+    expect(queue.isPaused()).toBe(false);
+    await bot.handleUpdate(text("/search"));
+    expect(search).toHaveBeenCalledOnce();
+  });
+
+  it("leaves the lead pending if the Chrome queue write fails", async () => {
+    const { bot, db, queue, store } = office();
+    await bot.handleUpdate(tap("promote:1"));
+    db.exec("CREATE TRIGGER stop_invite BEFORE INSERT ON send_jobs WHEN NEW.kind='connect' BEGIN SELECT RAISE(ABORT,'failed invite'); END;");
+    await expect(bot.handleUpdate(tap("a:1"))).rejects.toThrow("failed invite");
+    expect(queue.jobsForLead(1)).toHaveLength(0);
+    expect(store.getLead(1)?.status).toBe("pending");
+  });
 });
 
 describe("LeadBot", () => {

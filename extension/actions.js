@@ -94,7 +94,18 @@
     );
   }
 
-  async function comment(text, dryRun) {
+  const stopped = () => ({ ok: false, error: pageBlocked() || "STOPPED: no permission to submit" });
+
+  async function allowed(permit) {
+    if (!permit) return true;
+    try {
+      return (await permit()) === true && !pageBlocked();
+    } catch {
+      return false;
+    }
+  }
+
+  async function comment(text, dryRun, permit) {
     let editor = await waitFor(findEditor, 15_000);
     if (!editor) {
       const opener = [...document.querySelectorAll("main button, button")].find((b) => ariaOf(b) === "Comment");
@@ -118,6 +129,10 @@
     if (dryRun) {
       clearEditor(editor);
       return { ok: true, detail: `found the comment box and the "${label}" button` };
+    }
+    if (!(await allowed(permit))) {
+      clearEditor(editor);
+      return stopped();
     }
     submit.click();
     const seen = await waitFor(() => textVisible(text, findEditor()), 15_000);
@@ -207,7 +222,7 @@
     else pressEscape(dialog);
   }
 
-  async function connect(dryRun) {
+  async function connect(dryRun, permit) {
     const name = profileName();
     if (!name) return { ok: false, error: "NO_PROFILE: couldn't read the profile name" };
     const card = topCard();
@@ -245,6 +260,7 @@
 
     const dialogsBefore = new Set(document.querySelectorAll(DIALOG));
     const buttonsBefore = new Set(clickables(document));
+    if (!(await allowed(permit))) return stopped();
     press(invite);
     // The invitation window, or its Send button wherever LinkedIn renders it, or an instant "sent" notice.
     const newSend = () => clickables(document).find((b) => !buttonsBefore.has(b) && !inSidebar(b) && isSendInvite(b)) || null;
@@ -269,6 +285,10 @@
         const seen = clickables(dialog).map((b) => ariaOf(b) || textOf(b)).filter(Boolean).slice(0, 6).join(" | ");
         closeDialog(dialog);
         return { ok: false, error: `NO_SEND: the invitation dialog had no Send button (buttons seen: ${seen || "none"})` };
+      }
+      if (!(await allowed(permit))) {
+        closeDialog(dialog);
+        return stopped();
       }
       send.click();
     } else if (opened !== "sent") {
@@ -321,7 +341,7 @@
     document.querySelector('[contenteditable="true"][role="textbox"][aria-label^="Write a message"], .msg-form__contenteditable[contenteditable="true"]');
 
   /** On the compose page: types the DM, sends it, and confirms it is in the conversation. */
-  async function dmSend(text, dryRun) {
+  async function dmSend(text, dryRun, permit) {
     const box = await waitFor(findMessageBox, 20_000);
     if (!box) return { ok: false, error: "NO_MESSAGE_BOX: the message window didn't open" };
     if (textVisible(text, box)) return { ok: true, detail: "this message was already in the conversation" };
@@ -340,6 +360,10 @@
       clearEditor(box);
       return { ok: true, detail: 'found the message box and the "Send" button' };
     }
+    if (!(await allowed(permit))) {
+      clearEditor(box);
+      return stopped();
+    }
     send.click();
     const seen = await waitFor(() => textVisible(text, findMessageBox()), 15_000);
     if (!seen) return { ok: false, error: "UNCONFIRMED: clicked \"Send\" but didn't see the message in the conversation" };
@@ -350,11 +374,11 @@
     const blocked = pageBlocked();
     if (blocked) return { ok: false, error: blocked };
     try {
-      if (job.kind === "comment") return await comment(job.text, !!o.dryRun);
-      if (job.kind === "connect") return await connect(!!o.dryRun);
+      if (job.kind === "comment") return await comment(job.text, !!o.dryRun, o.permit);
+      if (job.kind === "connect") return await connect(!!o.dryRun, o.permit);
       if (job.kind === "connected") return await connected(job.slug);
       if (job.kind === "dm_prepare") return await dmPrepare();
-      if (job.kind === "dm") return await dmSend(job.text, !!o.dryRun);
+      if (job.kind === "dm") return await dmSend(job.text, !!o.dryRun, o.permit);
       return { ok: false, error: `UNSUPPORTED: the extension can't do "${job.kind}" yet` };
     } catch (e) {
       return { ok: false, error: `PAGE_ERROR: ${e?.message ?? e}` };

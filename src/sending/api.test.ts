@@ -10,7 +10,7 @@ const TOKEN = "test-token-123";
 let close: (() => void) | undefined;
 afterEach(() => close?.());
 
-async function setup() {
+async function setup(office?: Parameters<typeof createSendApi>[0]["office"]) {
   const db = openDb(":memory:");
   const store = new LeadStore(db);
   const queue = new SendQueue(db, new AppState(db));
@@ -18,6 +18,7 @@ async function setup() {
   const infos: ResultInfo[] = [];
   const server = createSendApi({
     queue,
+    office,
     token: TOKEN,
     onResult: (j, info) => {
       results.push(j);
@@ -33,6 +34,78 @@ async function setup() {
   const leadId = store.createLead({ ...samplePost, authorUrl: "https://www.linkedin.com/in/sam/" }, sampleScore, { comment: "Nice idea", dm: "d" });
   return { queue, store, call, results, infos, lead: store.getLead(leadId)! };
 }
+
+describe("Office sender API", () => {
+  async function officeSetup() {
+    let paused = false;
+    let heartbeats = 0;
+    const reasons: string[] = [];
+    const t = await setup({
+      stopped: () => paused,
+      hold: (reason) => { paused = true; reasons.push(reason); },
+      heartbeat: () => { heartbeats++; },
+    });
+    t.queue.enqueueLead(t.lead);
+    const next = () => t.call("/v1/jobs/next", { headers: { "x-office-sender": "1" } });
+    const claim = async () => {
+      const { job } = (await (await next()).json()) as { job: { id: number; claim: string } };
+      const headers = { "x-office-claim": job.claim };
+      const permit = () => t.call(`/v1/jobs/${job.id}/permit`, { method: "POST", headers });
+      const result = (body: object) => t.call(`/v1/jobs/${job.id}/result`, { method: "POST", headers, body: JSON.stringify(body) });
+      return { job, permit, result };
+    };
+    return { ...t, claim, next, reasons, stop: () => { paused = true; }, beats: () => heartbeats };
+  }
+
+  it("protects the last submit against missing permissions and a Stop after claim", async () => {
+    const t = await officeSetup();
+    expect((await t.call("/v1/jobs/next")).status).toBe(426);
+    const { job, permit, result } = await t.claim();
+    expect(t.beats()).toBe(1);
+    expect((await t.call(`/v1/jobs/${job.id}/permit`, { method: "POST" })).status).toBe(409);
+    t.stop();
+    expect((await permit()).status).toBe(409);
+    expect((await result({ ok: false, error: "STOPPED: paused" })).status).toBe(200);
+    expect(t.queue.get(job.id)?.status).toBe("queued");
+    expect((await t.next()).status).toBe(204);
+    expect(t.results).toEqual([]);
+  });
+
+  it.each(["CHECKPOINT", "LIMIT"])("pauses on %s without cancelling pending outreach", async (code) => {
+    const t = await officeSetup();
+    const { result } = await t.claim();
+    await result({ ok: false, error: code });
+    expect(t.queue.isPaused()).toBe(true);
+    expect(t.reasons).toEqual([code]);
+    expect(t.queue.jobsForLead(t.lead.id).map(j => j.status)).toEqual(["queued", "queued", "queued"]);
+    expect(t.results).toEqual([]);
+  });
+
+  it("saves a successful submission even if the operator has since pressed Stop", async () => {
+    const t = await officeSetup();
+    const { permit, result } = await t.claim();
+    expect((await permit()).status).toBe(200);
+    t.stop();
+    await result({ ok: true });
+    expect(t.results).toMatchObject([{ status: "sent" }]);
+    expect((await result({ ok: true })).status).toBe(409);
+  });
+
+  it("holds uncertain sends, and rejects results from older claims after explicit retry", async () => {
+    const t = await officeSetup();
+    const first = await t.claim();
+    await first.permit();
+    await first.result({ ok: false, error: "Extension error: tab closed" });
+    expect(t.queue.heldJobs()).toMatchObject([{ id: first.job.id }]);
+    expect(t.queue.resolveHold(first.job.id, "retry")).toBe(true);
+    const second = await t.claim();
+    expect((await first.result({ ok: true })).status).toBe(409);
+    expect((await first.permit()).status).toBe(409);
+    await second.result({ ok: true, dryRun: true });
+    expect(t.reasons[0]).toMatch(/^Dry run/);
+    expect(t.queue.get(second.job.id)?.status).toBe("queued");
+  });
+});
 
 describe("send API", () => {
   it("refuses requests without the right token", async () => {

@@ -4,7 +4,7 @@ import { isPersonUrl } from "../leads/post.js";
 import type { Lead } from "../leads/store.js";
 
 export type JobKind = "comment" | "connect" | "dm";
-export type JobStatus = "queued" | "claimed" | "sent" | "failed" | "cancelled";
+export type JobStatus = "queued" | "claimed" | "sent" | "failed" | "cancelled" | "held";
 
 export interface SendJob {
   id: number;
@@ -78,12 +78,26 @@ const toJob = (r: JobRow): SendJob => ({
  * depends on another (connect after comment) waits for it, and is cancelled if it fails.
  */
 export class SendQueue {
+  private office = false;
+
   constructor(
     private readonly db: DatabaseSync,
     private readonly state: AppState,
     private readonly limits: SendLimits = DEFAULT_LIMITS,
     private readonly now: () => Date = () => new Date(),
   ) {}
+
+  /** Called before enabling the local controller. A prior process may have died after clicking Send. */
+  enableOffice(): void {
+    if (this.office) return;
+    this.office = true;
+    this.db.exec(`
+      CREATE TABLE IF NOT EXISTS office_send_pauses (started_ms INTEGER NOT NULL, ended_ms INTEGER);
+      UPDATE send_jobs SET status = 'held', error = 'Check whether this action completed before restart'
+      WHERE status = 'claimed';
+    `);
+    this.setPaused(this.isPaused());
+  }
 
   private iso(offsetMinutes = 0): string {
     return new Date(this.now().getTime() + offsetMinutes * 60_000).toISOString();
@@ -120,7 +134,13 @@ export class SendQueue {
   defer(id: number): { job: SendJob | undefined; expired: boolean } {
     const row = this.db.prepare("SELECT * FROM send_jobs WHERE id = ?").get(id) as (JobRow & { created_at: string }) | undefined;
     if (!row || row.status !== "claimed") return { job: row && toJob(row), expired: false };
-    const ageDays = (this.now().getTime() - new Date(row.created_at).getTime()) / 86_400_000;
+    const created = Date.parse(row.created_at);
+    const now = this.now().getTime();
+    const paused = this.office
+      ? (this.db.prepare(`SELECT COALESCE(SUM(MAX(0, COALESCE(ended_ms, ?) - MAX(started_ms, ?))), 0) AS ms
+          FROM office_send_pauses WHERE ended_ms IS NULL OR ended_ms > ?`).get(now, created, created) as { ms: number }).ms
+      : 0;
+    const ageDays = (now - created - paused) / 86_400_000;
     if (ageDays >= this.limits.dmMaxWaitDays) {
       return { job: this.finish(id, false, `NOT_ACCEPTED: no acceptance within ${this.limits.dmMaxWaitDays} days`), expired: true };
     }
@@ -145,7 +165,62 @@ export class SendQueue {
   }
 
   setPaused(paused: boolean): void {
-    this.state.set(PAUSED_KEY, paused ? "1" : "0");
+    if (!this.office) return this.state.set(PAUSED_KEY, paused ? "1" : "0");
+    this.db.exec("SAVEPOINT send_pause");
+    try {
+      const now = this.now().getTime();
+      const open = this.db.prepare("SELECT started_ms FROM office_send_pauses WHERE ended_ms IS NULL").get() as { started_ms: number } | undefined;
+      if (paused && !open) this.db.prepare("INSERT INTO office_send_pauses(started_ms) VALUES (?)").run(now);
+      if (!paused && open) {
+        // Preserve the remaining wait, including jobs approved partway through the pause.
+        const dms = this.db.prepare("SELECT id, created_at, not_before FROM send_jobs WHERE kind = 'dm' AND status IN ('queued', 'held', 'claimed')")
+          .all() as { id: number; created_at: string; not_before: string }[];
+        const update = this.db.prepare("UPDATE send_jobs SET not_before = ? WHERE id = ?");
+        for (const dm of dms) {
+          const start = Math.max(open.started_ms, Date.parse(dm.created_at));
+          const due = Date.parse(dm.not_before);
+          if (due > start && now > start) update.run(new Date(due + now - start).toISOString(), dm.id);
+        }
+        this.db.prepare("UPDATE office_send_pauses SET ended_ms = ? WHERE ended_ms IS NULL").run(now);
+      }
+      this.state.set(PAUSED_KEY, paused ? "1" : "0");
+      this.db.exec("RELEASE send_pause");
+    } catch (error) {
+      this.db.exec("ROLLBACK TO send_pause; RELEASE send_pause");
+      throw error;
+    }
+  }
+
+  hold(id: number, reason: string): SendJob | undefined {
+    this.db.prepare("UPDATE send_jobs SET status = 'held', error = ? WHERE id = ? AND status = 'claimed'").run(reason, id);
+    return this.get(id);
+  }
+
+  heldJobs(): SendJob[] {
+    if (!this.office) return [];
+    this.reclaimStale();
+    return (this.db.prepare("SELECT * FROM send_jobs WHERE status = 'held' ORDER BY id").all() as unknown as JobRow[]).map(toJob);
+  }
+
+  /** Owner confirms the outcome after checking LinkedIn. A retry requires a separate, explicit decision. */
+  resolveHold(id: number, decision: "sent" | "retry" | "cancel"): boolean {
+    if (!this.office || !["sent", "retry", "cancel"].includes(decision)) return false;
+    const job = this.get(id);
+    if (job?.status !== "held") return false;
+    const status = decision === "retry" ? "queued" : decision === "sent" ? "sent" : "cancelled";
+    this.db.exec("SAVEPOINT send_review");
+    try {
+      this.db.prepare("UPDATE send_jobs SET status = ?, error = NULL, claimed_at = NULL, finished_at = ? WHERE id = ?")
+        .run(status, decision === "retry" ? null : this.iso(), id);
+      if (decision === "cancel") this.cancelDependents(id);
+      this.db.prepare("INSERT INTO lead_events (lead_id, at, action, detail) VALUES (?, ?, 'send_review', ?)")
+        .run(job.leadId, this.iso(), `${job.kind} #${id}: ${decision}`);
+      this.db.exec("RELEASE send_review");
+    } catch (error) {
+      this.db.exec("ROLLBACK TO send_review; RELEASE send_review");
+      throw error;
+    }
+    return true;
   }
 
   private sentInLastDay(kind: JobKind): number {
@@ -162,13 +237,14 @@ export class SendQueue {
     return t ? new Date(t) : undefined;
   }
 
-  /** Returns timed-out claims to the queue, or fails them after too many attempts. */
+  /** Hold uncertain office jobs for review. The legacy sender has its own retry policy. */
   private reclaimStale(): void {
     const stale = this.db
       .prepare("SELECT * FROM send_jobs WHERE status = 'claimed' AND claimed_at < ?")
       .all(this.iso(-this.limits.claimTimeoutMinutes)) as unknown as JobRow[];
     for (const j of stale) {
-      if (j.attempts >= this.limits.maxAttempts) this.finish(j.id, false, "No result from the Chrome helper");
+      if (this.office) this.hold(j.id, "No result from Chrome. Check LinkedIn before retrying.");
+      else if (j.attempts >= this.limits.maxAttempts) this.finish(j.id, false, "No result from the Chrome helper");
       else this.db.prepare("UPDATE send_jobs SET status = 'queued', claimed_at = NULL WHERE id = ?").run(j.id);
     }
   }
@@ -194,7 +270,10 @@ export class SendQueue {
          ORDER BY j.not_before, j.id`,
       )
       .all(this.iso()) as unknown as JobRow[];
-    const job = candidates.find((j) => this.sentInLastDay(j.kind) < this.limits.perDay[j.kind]);
+    // An unresolved submission may have succeeded. Reserve capacity until the owner checks.
+    const unresolved = this.office ? this.heldJobs() : [];
+    const job = candidates.find((j) =>
+      this.sentInLastDay(j.kind) + unresolved.filter(h => h.kind === j.kind).length < this.limits.perDay[j.kind]);
     if (!job) return undefined;
     this.db.prepare("UPDATE send_jobs SET status = 'claimed', claimed_at = ?, attempts = attempts + 1 WHERE id = ?").run(this.iso(), job.id);
     return this.get(job.id);
@@ -204,6 +283,7 @@ export class SendQueue {
   finish(id: number, ok: boolean, error?: string): SendJob | undefined {
     const job = this.get(id);
     if (!job || (job.status !== "claimed" && job.status !== "queued")) return job;
+    if (this.office && !ok && error && /^(UNCONFIRMED|NO_DIALOG|PAGE_ERROR)\b/.test(error)) return this.hold(id, error);
     this.db
       .prepare("UPDATE send_jobs SET status = ?, finished_at = ?, error = ? WHERE id = ?")
       .run(ok ? "sent" : "failed", this.iso(), ok ? null : (error ?? "unknown error"), id);

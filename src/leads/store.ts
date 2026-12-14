@@ -1,16 +1,42 @@
 import type { DatabaseSync } from "node:sqlite";
-import type { Draft } from "../claude/drafter.js";
-import { isProspect, PostScoreSchema, type PostScore } from "../claude/scorer.js";
+import { DraftSchema, type Draft } from "../claude/drafter.js";
+import { isProspect, PostScoreSchema, qualifies, type PostScore } from "../claude/scorer.js";
 import type { LinkedInPost } from "./post.js";
 
 export type LeadStatus = "pending" | "editing" | "approved" | "skipped";
 
-export interface Prospect {
+export type Prospect = {
   text: string;
   url: string;
   postedAt: string;
-  score: PostScore;
+} & ({ score: PostScore } | { score?: undefined; reason: string });
+
+export type ReviewItem = Prospect & { reviewId: number; requested: boolean };
+
+interface OpportunityRow {
+  post_id: string;
+  text: string;
+  url: string;
+  postedAt: string;
+  score_json: string | null;
+  reason: string | null;
+  requested: number;
+  review_id: number | null;
+  dismissed: number;
+  lead_id: number | null;
 }
+
+function cached<T>(value: string | null, schema: { safeParse(input: unknown): { data?: T } }): T | undefined {
+  if (!value) return;
+  try {
+    return schema.safeParse(JSON.parse(value)).data;
+  } catch {
+    return;
+  }
+}
+
+const latestScore = `(SELECT output_json FROM claude_calls WHERE subject_id = p.id AND purpose = 'score'
+  AND output_json IS NOT NULL ORDER BY id DESC LIMIT 1)`;
 
 export interface Lead {
   id: number;
@@ -41,7 +67,17 @@ export class LeadStore {
   constructor(
     private readonly db: DatabaseSync,
     private readonly now: () => Date = () => new Date(),
-  ) {}
+  ) {
+    // Separate stable numeric IDs keep callback data small even for long LinkedIn URNs.
+    db.exec(`CREATE TABLE IF NOT EXISTS opportunities (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      post_id TEXT UNIQUE NOT NULL REFERENCES posts(id),
+      reason TEXT,
+      dismissed INTEGER NOT NULL DEFAULT 0,
+      retry_at TEXT
+    );
+    CREATE INDEX IF NOT EXISTS opportunity_retries ON opportunities(retry_at) WHERE retry_at IS NOT NULL;`);
+  }
 
   private ts(): string {
     return this.now().toISOString();
@@ -79,42 +115,126 @@ export class LeadStore {
     ).get(since, since) as { posts: number; leads: number };
   }
 
-  /** Read the latest full verdict for recent posts that have never entered the approval queue. */
+  /** Haiku can identify a potential need without paying for an Opus score. */
+  saveOpportunity(post: LinkedInPost, reason: string): void {
+    this.savePost(post);
+    this.db.prepare("INSERT OR IGNORE INTO opportunities (post_id, reason) VALUES (?, ?)").run(post.id,
+      reason.trim() || "Potential business need. Check the post for details.");
+  }
+
   recentProspects(): Prospect[] {
+    return this.prospectMatches(0, false).slice(0, 5);
+  }
+
+  private prospectMatches(after: number, office: boolean) {
     const since = new Date(this.now().getTime() - 72 * 3_600_000).toISOString();
     const rows = this.db.prepare(
-      `SELECT p.text, p.url, COALESCE(p.posted_at, p.first_seen) AS postedAt, c.output_json
-       FROM posts p JOIN claude_calls c ON c.id = (
-         SELECT MAX(id) FROM claude_calls WHERE subject_id = p.id AND purpose = 'score' AND output_json IS NOT NULL
-       )
-       WHERE julianday(COALESCE(p.posted_at, p.first_seen)) >= julianday(?)
-         AND NOT EXISTS (SELECT 1 FROM leads WHERE post_id = p.id)
-       ORDER BY julianday(postedAt) DESC, c.id DESC`,
-    ).iterate(since) as Iterable<{ text: string; url: string; postedAt: string; output_json: string }>;
-    const prospects: Prospect[] = [];
+      `SELECT p.id AS post_id, p.text, p.url, COALESCE(p.posted_at, p.first_seen) AS postedAt,
+              ${latestScore} AS score_json, o.id AS review_id, o.reason, o.dismissed,
+              o.retry_at IS NOT NULL AS requested, l.id AS lead_id
+       FROM posts p LEFT JOIN opportunities o ON o.post_id = p.id LEFT JOIN leads l ON l.post_id = p.id
+       WHERE (julianday(COALESCE(p.posted_at, p.first_seen)) >= julianday(?) OR o.retry_at IS NOT NULL)
+         AND (o.id IS NOT NULL OR EXISTS (SELECT 1 FROM claude_calls WHERE subject_id = p.id AND purpose = 'score'))
+       ORDER BY julianday(postedAt) DESC, p.rowid DESC`,
+    ).iterate(since) as Iterable<OpportunityRow>;
+    const matches: (Prospect & { postId: string; reviewId: number | null; requested: boolean })[] = [];
     const seen = new Set<string>();
-    for (const { text, url, postedAt, output_json } of rows) {
+    let reached = !after;
+    for (const row of rows) {
+      const { text, url, postedAt, review_id } = row;
       const key = text.trim().replace(/\s+/g, " ").toLowerCase();
+      const show = reached;
+      if (review_id === after) reached = true;
+      if (row.dismissed || row.lead_id) continue;
       if (seen.has(key) || !/^https:\/\/(?:[a-z]+\.)?linkedin\.com\/(?:posts|feed\/update)\/[^"<>\s]+$/i.test(url)) continue;
-      const score = PostScoreSchema.safeParse(JSON.parse(output_json));
-      if (!score.success || !isProspect(score.data, text)) continue;
+      const score = cached(row.score_json, PostScoreSchema);
+      // A qualifying score can appear while the automatic workflow is still drafting.
+      if (!row.reason && (!score || (office && qualifies(score)) || !isProspect(score, text))) continue;
       seen.add(key);
-      prospects.push({ text, url, postedAt, score: score.data });
-      if (prospects.length === 5) break;
+      if (!show) continue;
+      matches.push({
+        text, url, postedAt, postId: row.post_id, reviewId: review_id, requested: Boolean(row.requested),
+        ...(score ? { score } : { reason: row.reason! }),
+      });
+      if (matches.length === 6) break;
     }
-    return prospects;
+    return matches;
+  }
+
+  /** A cursor keeps page boundaries stable when an earlier post gets dismissed or promoted. */
+  prospectPage(after = 0): { items: ReviewItem[]; more: boolean } {
+    const matches = this.prospectMatches(after, true);
+    return {
+      more: matches.length > 5,
+      items: matches.slice(0, 5).map(({ postId, reviewId, ...item }) => ({
+        ...item,
+        reviewId: reviewId ?? Number(this.db.prepare("INSERT INTO opportunities (post_id) VALUES (?)").run(postId).lastInsertRowid),
+      })),
+    };
+  }
+
+  dismissProspect(id: number): boolean {
+    return this.db.prepare(`UPDATE opportunities SET dismissed = 1 WHERE id = ? AND dismissed = 0
+      AND retry_at IS NULL AND NOT EXISTS (SELECT 1 FROM leads WHERE post_id = opportunities.post_id)`).run(id).changes === 1;
+  }
+
+  /** Persist the owner request before starting a paid call. Incomplete requests survive restarts. */
+  requestPromotion(id: number): boolean {
+    return this.db.prepare(`UPDATE opportunities SET retry_at = ? WHERE id = ? AND dismissed = 0
+      AND NOT EXISTS (SELECT 1 FROM leads WHERE post_id = opportunities.post_id)`).run(this.ts(), id).changes === 1;
+  }
+
+  pendingPromotion(): number | undefined {
+    const row = this.db.prepare("SELECT id FROM opportunities WHERE retry_at <= ? ORDER BY retry_at, id LIMIT 1")
+      .get(this.ts()) as { id: number } | undefined;
+    return row?.id;
+  }
+
+  finishPromotion(id: number, retryInMs?: number): void {
+    const retry = retryInMs ? new Date(this.now().getTime() + retryInMs).toISOString() : null;
+    this.db.prepare("UPDATE opportunities SET retry_at = ? WHERE id = ?").run(retry, id);
+  }
+
+  promotion(id: number) {
+    const row = this.db.prepare(`SELECT p.id AS post_id, p.*, l.id AS lead_id, ${latestScore} AS score_json,
+        (SELECT output_json FROM claude_calls WHERE subject_id = p.id AND purpose = 'draft'
+         AND output_json IS NOT NULL ORDER BY id DESC LIMIT 1) AS draft_json
+      FROM opportunities o JOIN posts p ON p.id = o.post_id LEFT JOIN leads l ON l.post_id = p.id
+      WHERE o.id = ? AND o.dismissed = 0`).get(id) as (LeadRow & { lead_id: number | null; draft_json: string | null }) | undefined;
+    if (!row) return;
+    return {
+      post: postFromRow(row),
+      leadId: row.lead_id,
+      score: cached(row.score_json, PostScoreSchema),
+      draft: cached(row.draft_json, DraftSchema),
+    };
   }
 
   /** Creates a lead for a post that qualified, with Claude's first draft as version 1. */
   createLead(post: LinkedInPost, score: PostScore, draft: Draft): number {
-    this.savePost(post);
-    const res = this.db
-      .prepare("INSERT INTO leads (post_id, score_json, status, created_at) VALUES (?, ?, 'pending', ?)")
-      .run(post.id, JSON.stringify(score), this.ts());
-    const leadId = Number(res.lastInsertRowid);
-    this.addDraft(leadId, draft, null);
-    this.logEvent(leadId, "created");
-    return leadId;
+    return this.transaction(() => {
+      this.savePost(post);
+      const res = this.db
+        .prepare("INSERT INTO leads (post_id, score_json, status, created_at) VALUES (?, ?, 'pending', ?)")
+        .run(post.id, JSON.stringify(score), this.ts());
+      const leadId = Number(res.lastInsertRowid);
+      this.addDraft(leadId, draft, null);
+      this.logEvent(leadId, "created");
+      return leadId;
+    });
+  }
+
+  /** Save each review decision and its dependent rows before answering Telegram. */
+  transaction<T>(write: () => T): T {
+    this.db.exec("SAVEPOINT lead_review");
+    try {
+      const result = write();
+      this.db.exec("RELEASE lead_review");
+      return result;
+    } catch (error) {
+      this.db.exec("ROLLBACK TO lead_review; RELEASE lead_review");
+      throw error;
+    }
   }
 
   addDraft(leadId: number, draft: Draft, instruction: string | null): number {
@@ -144,17 +264,7 @@ export class LeadStore {
       status: row.status,
       tgMessageId: row.tg_message_id,
       score: JSON.parse(row.score_json) as PostScore,
-      post: {
-        id: row.post_id,
-        url: row.url,
-        text: row.text,
-        authorName: row.author_name,
-        authorHeadline: row.author_headline ?? undefined,
-        authorLocation: row.author_location ?? undefined,
-        postedAt: row.posted_at ?? undefined,
-        searchRegion: row.search_region ?? undefined,
-        authorUrl: row.author_url ?? undefined,
-      },
+      post: postFromRow(row),
       draft: { version: d.version, comment: d.comment, dm: d.dm },
     };
   }
@@ -187,4 +297,18 @@ export class LeadStore {
       .prepare("SELECT action, detail FROM lead_events WHERE lead_id = ? ORDER BY id")
       .all(leadId) as unknown as { action: string; detail: string | null }[];
   }
+}
+
+function postFromRow(row: LeadRow): LinkedInPost {
+  return {
+    id: row.post_id,
+    url: row.url,
+    text: row.text,
+    authorName: row.author_name,
+    authorHeadline: row.author_headline ?? undefined,
+    authorLocation: row.author_location ?? undefined,
+    postedAt: row.posted_at ?? undefined,
+    searchRegion: row.search_region ?? undefined,
+    authorUrl: row.author_url ?? undefined,
+  };
 }

@@ -1,5 +1,26 @@
 # Known Issues
 
+## ISSUE-010: Office search coverage needs a signed-in trial
+**Status**: Open
+**Severity**: High
+**Discovered**: 2026-12-14
+**Symptom**: The local dashboard may report fewer than 500 searches per half hour or incomplete results.
+**Root Cause**: Only the first rendered page is read. Rendering time, language, missing post details and browser session state affect coverage.
+**Workaround**: Compare pilot samples to the real browser. Keep holds in force until the cause is resolved.
+**Fix**: Pending live validation.
+**Regression Test**: src/extension/discovery.test.js and src/office/workflow.test.ts use simulated pages and clocks.
+
+## ISSUE-011: Hiring hashtag on a buyer request
+**Status**: Resolved
+**Severity**: High
+**Discovered**: 2026-12-14
+**Resolved**: 2026-12-14
+**Symptom**: A proposed hashtag exclusion lost one historical lead during replay.
+**Root Cause**: Treating a hashtag alone as evidence of employment.
+**Workaround**: Retain the full employment checks.
+**Fix**: Preserve explicit buyer signals and apply the hashtag exclusion to weak signals only. Replay kept all seven previous leads.
+**Regression Test**: src/leads/prefilter.test.ts
+
 ## ISSUE-001: A topic file named claude.md loads as CLAUDE.md on Windows
 **Status**: Resolved
 **Severity**: Low
